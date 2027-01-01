@@ -1,808 +1,723 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { REF_STAGE_WIDTH, clamp, createDefaultCorners } from "../constants.js";
-import { makeCoverFallback } from "../utils/artwork.js";
-import { cssMatrix3dFromCorners, hasCustomCorners } from "../utils/homography.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Header from "./components/Header.jsx";
+import CanvasStage from "./components/CanvasStage.jsx";
+import EditorPanel from "./components/EditorPanel.jsx";
+import {
+  ITUNES_ENDPOINT,
+  MAX_CARDS,
+  SEARCH_DEBOUNCE_MS,
+  clamp,
+  createDefaultCorners,
+  generateCardPosition,
+} from "./constants.js";
+import {
+  SAMPLE_PHOTO_URL,
+  createV1SampleCards,
+  createV2SampleCards,
+  makeCoverFallback,
+} from "./utils/artwork.js";
+import { downloadBlob, renderExportPngBlob } from "./utils/exportPng.js";
 
-const CORNER_KEYS = ["tl", "tr", "br", "bl"];
+const DEFAULT_PHOTO_TRANSFORM = { x: 0, y: 0, scale: 1 };
+const STORAGE_ACTIVE_PAGE_KEY = "storymatcha:activePage";
+const STORAGE_WORKSPACE_KEYS = {
+  v1: "storymatcha:workspace:v1",
+  v2: "storymatcha:workspace:v2",
+};
 
-function getPointerDistance(points) {
-  if (points.length < 2) return 0;
-  return Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+function loadActivePage() {
+  try {
+    const saved = localStorage.getItem(STORAGE_ACTIVE_PAGE_KEY);
+    return saved === "v2" ? "v2" : "v1";
+  } catch (_err) {
+    return "v1";
+  }
 }
 
-export default function CanvasStage({
-  activePage,
-  ratio,
-  photoUrl,
-  photoTransform,
-  cards,
-  selectedCardId,
-  perspectiveCardId,
-  newCardIds,
-  exportingAction,
-  onChangeRatio,
-  onUploadPhoto,
-  onApplyPreset,
-  onBlankCards,
-  onChangePhotoTransform,
-  onSelectCard,
-  onTogglePerspective,
-  onExitPerspective,
-  onMoveCard,
-  onMoveCorner,
-  onSetRotation,
-  onSetCardScale,
-  onDeleteCard,
-  onDownload,
-}) {
-  const isV2 = activePage === "v2";
-  const stageRef = useRef(null);
-  const fileInputRef = useRef(null);
-  const dragRef = useRef(null);
-  const cornerDragRef = useRef(null);
-  const rotateDragRef = useRef(null);
-  const photoDragRef = useRef(null);
-  const stagePointersRef = useRef(new Map());
-  const photoPinchRef = useRef(null);
-  const cardPointersRef = useRef(new Map());
-  const cardPinchRef = useRef(null);
-  const lastCardTapRef = useRef({ id: null, time: 0 });
-  const cardElRefs = useRef({});
-  const [stageScale, setStageScale] = useState(1);
-  const [cardSizes, setCardSizes] = useState({});
+function normalizeOptionalSize(val, min) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(min, Math.round(num));
+}
+
+function normalizeCardForFormat(card, page) {
+  const isV2 = page === "v2";
+  const cardWidth = normalizeOptionalSize(card.cardWidth, 60);
+  const cardHeight = normalizeOptionalSize(card.cardHeight, 44);
+  const cardRadius = Math.max(0, Math.round(Number(card.cardRadius ?? 12) || 0));
+
+  if (isV2) {
+    return {
+      ...card,
+      rotation: 0,
+      tiltX: 0,
+      tiltY: 0,
+      corners: createDefaultCorners(),
+      scaleSquare: Math.max(0.5, Number(card.scaleSquare ?? 0.84) || 0.84),
+      scaleCard: Math.max(0.5, Number(card.scaleCard ?? 1) || 1),
+      cardWidth,
+      cardHeight,
+      cardRadius,
+    };
+  }
+  return {
+    ...card,
+    rotation: clamp(Number(card.rotation ?? 0) || 0, -45, 45),
+    tiltX: clamp(Number(card.tiltX ?? 0) || 0, -30, 30),
+    tiltY: clamp(Number(card.tiltY ?? 0) || 0, -30, 30),
+    corners: card.corners || createDefaultCorners(),
+    scaleCard: Math.max(0.5, Number(card.scaleCard ?? 1) || 1),
+    scaleSquare: Math.max(0.5, Number(card.scaleSquare ?? 0.84) || 0.84),
+    cardWidth,
+    cardHeight,
+    cardRadius,
+  };
+}
+
+function createInitialWorkspace(page) {
+  const ratio = "9:16";
+  const cards = (page === "v2" ? createV2SampleCards(ratio) : createV1SampleCards(ratio)).map(
+    (c) => normalizeCardForFormat(c, page)
+  );
+  return {
+    ratio,
+    photoUrl: SAMPLE_PHOTO_URL,
+    photoTransform: DEFAULT_PHOTO_TRANSFORM,
+    cards,
+  };
+}
+
+function loadWorkspace(page) {
+  const fallback = createInitialWorkspace(page);
+  try {
+    const raw = localStorage.getItem(STORAGE_WORKSPACE_KEYS[page]);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    const ratio = parsed.ratio === "1:1" ? "1:1" : "9:16";
+    const cards = Array.isArray(parsed.cards)
+      ? parsed.cards.map((c) => normalizeCardForFormat(c, page))
+      : fallback.cards;
+    return {
+      ratio,
+      photoUrl: typeof parsed.photoUrl === "string" ? parsed.photoUrl : fallback.photoUrl,
+      photoTransform: parsed.photoTransform || DEFAULT_PHOTO_TRANSFORM,
+      cards,
+    };
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function WorkspaceView({ page, showToast }) {
+  const isV2 = page === "v2";
+  const editorPage = isV2 ? "corner" : "slider";
+  const initialRef = useRef(null);
+  if (!initialRef.current) {
+    initialRef.current = loadWorkspace(page);
+  }
+
+  const [ratio, setRatio] = useState(initialRef.current.ratio);
+  const [photoUrl, setPhotoUrl] = useState(initialRef.current.photoUrl);
+  const [photoTransform, setPhotoTransform] = useState(initialRef.current.photoTransform);
+  const [cards, setCards] = useState(initialRef.current.cards);
+  const [selectedCardId, setSelectedCardId] = useState(null);
+  const [perspectiveCardId, setPerspectiveCardId] = useState(null);
+  const [newCardIds, setNewCardIds] = useState([]);
+  const [copiedFormat, setCopiedFormat] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchStatus, setSearchStatus] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [exportingAction, setExportingAction] = useState("");
+
+  const debounceTimerRef = useRef(null);
+  const abortRef = useRef(null);
 
   useEffect(() => {
-    const stageEl = stageRef.current;
-    if (!stageEl) return undefined;
-
-    const updateScale = () => {
-      const width = stageEl.getBoundingClientRect().width;
-      if (width > 0) {
-        const scale = clamp(width / REF_STAGE_WIDTH, 0.55, 1.15);
-        setStageScale(scale);
-        stageEl.style.setProperty("--stage-scale", scale.toFixed(3));
-      }
-    };
-
-    updateScale();
-    let ro = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(updateScale);
-      ro.observe(stageEl);
+    try {
+      localStorage.setItem(
+        STORAGE_WORKSPACE_KEYS[page],
+        JSON.stringify({ ratio, photoUrl, photoTransform, cards })
+      );
+    } catch (_err) {
+      // ignore quota errors
     }
-    window.addEventListener("resize", updateScale);
+  }, [page, ratio, photoUrl, photoTransform, cards]);
+
+  useEffect(() => {
     return () => {
-      if (ro) ro.disconnect();
-      window.removeEventListener("resize", updateScale);
+      clearTimeout(debounceTimerRef.current);
+      abortRef.current?.abort();
     };
-  }, [ratio]);
+  }, []);
 
-  useLayoutEffect(() => {
-    const nextSizes = {};
-    let changed = false;
-    for (const card of cards) {
-      const el = cardElRefs.current[card.id];
-      if (el) {
-        const w = el.offsetWidth;
-        const h = el.offsetHeight;
-        nextSizes[card.id] = { w, h };
-        if (!cardSizes[card.id] || cardSizes[card.id].w !== w || cardSizes[card.id].h !== h) {
-          changed = true;
+  const handleSelectCard = useCallback((cardId) => {
+    setSelectedCardId(cardId);
+    setPerspectiveCardId((prev) => (prev && prev === cardId ? prev : null));
+    if (cardId) {
+      setNewCardIds((prev) => (prev.includes(cardId) ? prev.filter((id) => id !== cardId) : prev));
+    }
+  }, []);
+
+  const handleTogglePerspective = useCallback(
+    (cardId) => {
+      if (isV2 || !cardId) return;
+      setSelectedCardId(cardId);
+      setNewCardIds((prev) => (prev.includes(cardId) ? prev.filter((id) => id !== cardId) : prev));
+      setPerspectiveCardId((prev) => (prev === cardId ? null : cardId));
+    },
+    [isV2]
+  );
+
+  const handleExitPerspective = useCallback(() => {
+    setPerspectiveCardId(null);
+  }, []);
+
+  const handleCopyFormat = useCallback(
+    (card) => {
+      if (!card) return;
+      const corners = card.corners || createDefaultCorners();
+      setCopiedFormat({
+        rotation: isV2 ? 0 : card.rotation || 0,
+        tiltX: isV2 ? 0 : card.tiltX || 0,
+        tiltY: isV2 ? 0 : card.tiltY || 0,
+        scaleCard: card.scaleCard ?? 1,
+        scaleSquare: card.scaleSquare ?? 0.84,
+        cardWidth: card.cardWidth ?? null,
+        cardHeight: card.cardHeight ?? null,
+        cardRadius: card.cardRadius ?? 12,
+        corners: isV2
+          ? createDefaultCorners()
+          : {
+            tl: { ...corners.tl },
+            tr: { ...corners.tr },
+            br: { ...corners.br },
+            bl: { ...corners.bl },
+          },
+      });
+      showToast(`Format dari "${card.title}" disalin.`);
+    },
+    [isV2, showToast]
+  );
+
+  const handlePasteFormat = useCallback(
+    (cardId) => {
+      if (!copiedFormat || !cardId) return;
+      setCards((prev) =>
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          if (isV2) {
+            return normalizeCardForFormat(
+              {
+                ...c,
+                scaleSquare: copiedFormat.scaleSquare ?? c.scaleSquare ?? 0.84,
+                cardWidth: copiedFormat.cardWidth ?? null,
+                cardHeight: copiedFormat.cardHeight ?? null,
+                cardRadius: copiedFormat.cardRadius ?? 12,
+              },
+              page
+            );
+          }
+          return normalizeCardForFormat(
+            {
+              ...c,
+              rotation: copiedFormat.rotation,
+              tiltX: copiedFormat.tiltX,
+              tiltY: copiedFormat.tiltY,
+              scaleCard: copiedFormat.scaleCard ?? c.scaleCard ?? 1,
+              cardWidth: copiedFormat.cardWidth ?? null,
+              cardHeight: copiedFormat.cardHeight ?? null,
+              cardRadius: copiedFormat.cardRadius ?? 12,
+              corners: {
+                tl: { ...copiedFormat.corners.tl },
+                tr: { ...copiedFormat.corners.tr },
+                br: { ...copiedFormat.corners.br },
+                bl: { ...copiedFormat.corners.bl },
+              },
+            },
+            page
+          );
+        })
+      );
+      showToast("Format diterapkan.");
+    },
+    [copiedFormat, isV2, page, showToast]
+  );
+
+  // Scoped Ctrl/Cmd+C and Ctrl/Cmd+V shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.shiftKey || e.altKey) return;
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      if (window.getSelection?.()?.toString()) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "c" && selectedCardId) {
+        const target = cards.find((c) => c.id === selectedCardId);
+        if (target) {
+          e.preventDefault();
+          handleCopyFormat(target);
         }
+      } else if (key === "v" && selectedCardId && copiedFormat) {
+        e.preventDefault();
+        handlePasteFormat(selectedCardId);
       }
-    }
-    if (changed || Object.keys(cardSizes).length !== Object.keys(nextSizes).length) {
-      setCardSizes(nextSizes);
-    }
-  }, [cards, stageScale, activePage]);
-
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onUploadPhoto(file);
-    }
-    e.target.value = "";
-  };
-
-  const openPhotoPicker = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleCardPointerDown = (e, card) => {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    e.stopPropagation();
-
-    cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const isCardInPerspective = !isV2 && perspectiveCardId === card.id;
-
-    if (cardPointersRef.current.size === 2 && !isCardInPerspective) {
-      const pts = Array.from(cardPointersRef.current.values());
-      const startDist = getPointerDistance(pts);
-      if (startDist > 10) {
-        dragRef.current = null;
-        lastCardTapRef.current = { id: null, time: 0 };
-        cardPinchRef.current = {
-          cardId: card.id,
-          startDist,
-          origScale: isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1,
-        };
-        onSelectCard(card.id);
-        e.currentTarget.setPointerCapture(e.pointerId);
-        return;
-      }
-    }
-
-    const now = Date.now();
-    const isDoubleTap =
-      !isV2 &&
-      lastCardTapRef.current.id === card.id &&
-      now - lastCardTapRef.current.time < 320;
-
-    if (isDoubleTap) {
-      lastCardTapRef.current = { id: null, time: 0 };
-      onTogglePerspective(card.id);
-      return;
-    }
-
-    lastCardTapRef.current = { id: card.id, time: now };
-
-    if (isCardInPerspective) {
-      dragRef.current = null;
-      return;
-    }
-
-    onSelectCard(card.id);
-    dragRef.current = {
-      cardId: card.id,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: card.x,
-      origY: card.y,
-      moved: false,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
+
+  const handleChangeRatio = (nextRatio) => {
+    if (nextRatio === ratio) return;
+    setRatio(nextRatio);
+    setCards((prev) =>
+      prev.map((card) => {
+        const scale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
+        const padX = clamp(12 * scale, 10, 30);
+        const padY =
+          nextRatio === "1:1"
+            ? clamp(12 * scale, 10, 30)
+            : clamp(7 * scale, 6, 22);
+        return {
+          ...card,
+          x: Math.round(clamp(card.x, padX, 100 - padX) * 10) / 10,
+          y: Math.round(clamp(card.y, padY, 100 - padY) * 10) / 10,
+        };
+      })
+    );
+    showToast(`Rasio diubah ke ${nextRatio}.`);
   };
 
-  const handleCardPointerMove = (e, card) => {
-    if (cardPointersRef.current.has(e.pointerId)) {
-      cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
+  const handleApplyPreset = (presetRatio) => {
+    const targetRatio = presetRatio === "1:1" ? "1:1" : "9:16";
+    const defaults = (
+      isV2 ? createV2SampleCards(targetRatio) : createV1SampleCards(targetRatio)
+    ).map((c) => normalizeCardForFormat(c, page));
+    setCards(defaults);
+    setSelectedCardId(null);
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
+    showToast(`${targetRatio === "9:16" ? "Present 1" : "Present 2"} diterapkan.`);
+  };
 
-    const pinch = cardPinchRef.current;
-    if (pinch && pinch.cardId === card.id && cardPointersRef.current.size >= 2) {
-      const pts = Array.from(cardPointersRef.current.values());
-      const dist = getPointerDistance(pts);
-      if (dist > 0 && pinch.startDist > 0) {
-        onSetCardScale(card.id, Math.max(0.5, pinch.origScale * (dist / pinch.startDist)));
-      }
+  const handleBlankCards = () => {
+    if (cards.length === 0) return;
+    setCards([]);
+    setSelectedCardId(null);
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
+    showToast("Semua kartu lagu dikosongkan.");
+  };
+
+  const handleUploadPhoto = (file) => {
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      showToast("Gunakan file foto berformat JPG, PNG, atau WEBP.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPhotoUrl(String(reader.result));
+      setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      showToast("Foto latar berhasil dipasang.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const performSearch = useCallback(async (rawQuery) => {
+    const query = rawQuery.trim();
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (!query) {
+      setSearchResults([]);
+      setSearchStatus("");
       return;
     }
 
-    if (!isV2 && perspectiveCardId === card.id) return;
-    const drag = dragRef.current;
-    if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
-    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
-    if (dist > 6 && !drag.moved) {
-      drag.moved = true;
-      lastCardTapRef.current = { id: null, time: 0 };
-    }
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect || !rect.width || !rect.height) return;
-    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
-    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
-    onMoveCard(card.id, clamp(drag.origX + dxPct, 0, 100), clamp(drag.origY + dyPct, 0, 100));
-  };
+    setSearchStatus(`Mencari "${query}"...`);
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-  const handleCardPointerUp = (e) => {
-    cardPointersRef.current.delete(e.pointerId);
-    if (cardPointersRef.current.size < 2) {
-      cardPinchRef.current = null;
-    }
-    const drag = dragRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      dragRef.current = null;
-    }
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (_err) {
-      // ignore
+      const url = `${ITUNES_ENDPOINT}?term=${encodeURIComponent(
+        query
+      )}&media=music&entity=song&country=ID&limit=10`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error("Gagal mengambil data lagu");
+      const data = await res.json();
+      const results = Array.isArray(data.results) ? data.results : [];
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchStatus(
+          `Tidak ada hasil untuk "${query}". Cek ejaan atau coba versi romaji jika mencari lagu Jepang.`
+        );
+      } else {
+        setSearchStatus("");
+      }
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      setSearchResults([]);
+      setSearchStatus("Pencarian gagal. Periksa koneksi internet lalu coba lagi.");
     }
+  }, []);
+
+  const handleSearchQueryChange = (value) => {
+    setSearchQuery(value);
+    clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      performSearch(value);
+    }, SEARCH_DEBOUNCE_MS);
   };
 
-  const handleCornerPointerDown = (e, card, cornerKey) => {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    e.stopPropagation();
-    const isCardInPerspective = !isV2 && perspectiveCardId === card.id;
-    if (!isCardInPerspective) {
-      onSelectCard(card.id);
+  const handleSearchSubmit = (value) => {
+    clearTimeout(debounceTimerRef.current);
+    performSearch(value);
+  };
+
+  const handleClearSearch = () => {
+    clearTimeout(debounceTimerRef.current);
+    abortRef.current?.abort();
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchStatus("");
+  };
+
+  const handleAddOrReplaceTrack = (track) => {
+    const coverHiRes = track.artworkUrl100
+      ? track.artworkUrl100.replace("100x100bb", "600x600bb")
+      : makeCoverFallback(track.trackName);
+
+    if (selectedCardId) {
+      setCards((prev) =>
+        prev.map((c) =>
+          c.id === selectedCardId
+            ? {
+              ...c,
+              title: track.trackName || "Tanpa judul",
+              artist: track.artistName || "Artis tidak diketahui",
+              coverUrl: coverHiRes,
+            }
+            : c
+        )
+      );
+      handleClearSearch();
+      showToast(`Diganti ke: ${track.trackName || "Tanpa judul"}`);
+      return;
     }
 
-    const currentCorners = card.corners || createDefaultCorners();
-    cornerDragRef.current = {
-      cardId: card.id,
-      cornerKey,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      isPerspective: isCardInPerspective,
-      origScale: isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1,
-      origCorners: {
-        tl: { ...currentCorners.tl },
-        tr: { ...currentCorners.tr },
-        br: { ...currentCorners.br },
-        bl: { ...currentCorners.bl },
+    if (cards.length >= MAX_CARDS) {
+      showToast(`Maksimal ${MAX_CARDS} kartu per gambar.`);
+      return;
+    }
+
+    const pos = generateCardPosition();
+    const newCard = normalizeCardForFormat(
+      {
+        id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: track.trackName || "Tanpa judul",
+        artist: track.artistName || "Artis tidak diketahui",
+        coverUrl: coverHiRes,
+        story: "",
+        x: pos.x,
+        y: pos.y,
+        rotation: 0,
+        tiltX: 0,
+        tiltY: 0,
+        scaleCard: 1,
+        scaleSquare: 0.84,
+        cardWidth: null,
+        cardHeight: null,
+        cardRadius: 12,
+        corners: createDefaultCorners(),
       },
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+      page
+    );
+
+    setCards((prev) => [...prev, newCard]);
+    setNewCardIds((prev) => [...prev, newCard.id]);
+    showToast(`Ditambahkan: ${newCard.title}`);
   };
 
-  const handleCornerPointerMove = (e, card, cornerKey) => {
-    const drag = cornerDragRef.current;
-    if (
-      !drag ||
-      drag.cardId !== card.id ||
-      drag.cornerKey !== cornerKey ||
-      drag.pointerId !== e.pointerId
-    ) {
-      return;
-    }
-    e.stopPropagation();
-    const rawDx = (e.clientX - drag.startX) / stageScale;
-    const rawDy = (e.clientY - drag.startY) / stageScale;
+  const handleMoveCard = useCallback((cardId, x, y) => {
+    setCards((prev) =>
+      prev.map((c) =>
+        c.id === cardId ? { ...c, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 } : c
+      )
+    );
+  }, []);
 
-    if (!drag.isPerspective) {
-      const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
-      const signY = cornerKey === "br" || cornerKey === "bl" ? 1 : -1;
-      const delta = (signX * rawDx + signY * rawDy) / 140;
-      onSetCardScale(card.id, Math.max(0.5, drag.origScale + delta));
-      return;
-    }
+  const handleMoveCorner = useCallback(
+    (cardId, cornerKey, dx, dy) => {
+      if (isV2) return;
+      setCards((prev) =>
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          const corners = c.corners || createDefaultCorners();
+          return {
+            ...c,
+            corners: {
+              ...corners,
+              [cornerKey]: { x: clamp(dx, -90, 90), y: clamp(dy, -90, 90) },
+            },
+          };
+        })
+      );
+    },
+    [isV2]
+  );
 
-    const cardScale = card.scaleCard ?? 1;
-    const rad = (-(card.rotation || 0) * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const dx = (rawDx * cos - rawDy * sin) / cardScale;
-    const dy = (rawDx * sin + rawDy * cos) / cardScale;
-    const orig = drag.origCorners;
+  const handleSetRotation = useCallback(
+    (cardId, rotation) => {
+      if (isV2) return;
+      setCards((prev) =>
+        prev.map((c) => (c.id === cardId ? { ...c, rotation: clamp(rotation, -45, 45) } : c))
+      );
+    },
+    [isV2]
+  );
 
-    const nextX = clamp(Math.round(orig[cornerKey].x + dx), -90, 90);
-    const nextY = clamp(Math.round(orig[cornerKey].y + dy), -90, 90);
-    onMoveCorner(card.id, cornerKey, nextX, nextY);
+  const handleSetCardScale = useCallback(
+    (cardId, nextScale) => {
+      const clamped = Math.round(Math.max(0.5, Number(nextScale) || 0.5) * 100) / 100;
+      setCards((prev) =>
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          return isV2 ? { ...c, scaleSquare: clamped } : { ...c, scaleCard: clamped };
+        })
+      );
+    },
+    [isV2]
+  );
+
+  const handleSetCardStyle = useCallback(
+    (cardId, patch) => {
+      setCards((prev) =>
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          return normalizeCardForFormat({ ...c, ...patch }, page);
+        })
+      );
+    },
+    [page]
+  );
+
+  const handlePasteMirrorFormat = (cardId) => {
+    if (!copiedFormat || isV2) return;
+    const cf = copiedFormat;
+    setCards((prev) =>
+      prev.map((c) =>
+        c.id === cardId
+          ? normalizeCardForFormat(
+            {
+              ...c,
+              rotation: -cf.rotation,
+              tiltX: cf.tiltX,
+              tiltY: -cf.tiltY,
+              scaleCard: cf.scaleCard ?? c.scaleCard ?? 1,
+              cardWidth: cf.cardWidth ?? null,
+              cardHeight: cf.cardHeight ?? null,
+              cardRadius: cf.cardRadius ?? 12,
+              corners: {
+                tl: { x: -cf.corners.tr.x, y: cf.corners.tr.y },
+                tr: { x: -cf.corners.tl.x, y: cf.corners.tl.y },
+                br: { x: -cf.corners.bl.x, y: cf.corners.bl.y },
+                bl: { x: -cf.corners.br.x, y: cf.corners.br.y },
+              },
+            },
+            page
+          )
+          : c
+      )
+    );
+    showToast("Format perspektif mirror diterapkan.");
   };
 
-  const handleCornerPointerUp = (e) => {
-    const drag = cornerDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    e.stopPropagation();
+  const handleResetCardTransform = (cardId) => {
+    setCards((prev) =>
+      prev.map((c) =>
+        c.id === cardId
+          ? {
+            ...c,
+            rotation: 0,
+            tiltX: 0,
+            tiltY: 0,
+            scaleCard: 1,
+            scaleSquare: 0.84,
+            cardWidth: null,
+            cardHeight: null,
+            cardRadius: 12,
+            corners: createDefaultCorners(),
+          }
+          : c
+      )
+    );
+  };
+
+  const handleDeleteCard = (cardId) => {
+    const target = cards.find((c) => c.id === cardId);
+    setCards((prev) => prev.filter((c) => c.id !== cardId));
+    setNewCardIds((prev) => prev.filter((id) => id !== cardId));
+    if (selectedCardId === cardId) setSelectedCardId(null);
+    if (perspectiveCardId === cardId) setPerspectiveCardId(null);
+    if (target) showToast(`Kartu "${target.title}" dihapus.`);
+  };
+
+  const handleClearAllCards = () => {
+    if (cards.length === 0) return;
+    if (!window.confirm("Hapus semua kartu dari kanvas?")) return;
+    setCards([]);
+    setSelectedCardId(null);
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
+    showToast("Semua kartu dihapus.");
+  };
+
+  const handleDownload = async () => {
+    setExportingAction("download");
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      const blob = await renderExportPngBlob({
+        ratio,
+        photoUrl,
+        photoTransform,
+        cards,
+        editorPage,
+      });
+      const suffix = ratio === "9:16" ? "9x16" : "1x1";
+      downloadBlob(blob, `storymatcha-${page}-${suffix}.png`);
+      showToast("PNG berhasil diunduh.");
     } catch (_err) {
-      // ignore
-    }
-    cornerDragRef.current = null;
-  };
-
-  const handleRotatePointerDown = (e, card) => {
-    if (isV2 || (e.button !== 0 && e.pointerType === "mouse")) return;
-    e.stopPropagation();
-    if (perspectiveCardId !== card.id) {
-      onSelectCard(card.id);
-    }
-    rotateDragRef.current = {
-      cardId: card.id,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      origRotation: card.rotation || 0,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleRotatePointerMove = (e, card) => {
-    const drag = rotateDragRef.current;
-    if (isV2 || !drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    const deltaDeg = (e.clientX - drag.startX) * 0.35;
-    const nextRot = Math.round(clamp(drag.origRotation + deltaDeg, -45, 45) * 2) / 2;
-    onSetRotation(card.id, nextRot);
-  };
-
-  const handleRotatePointerUp = (e) => {
-    const drag = rotateDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (_err) {
-      // ignore
-    }
-    rotateDragRef.current = null;
-  };
-
-  const handleStagePointerDown = (e) => {
-    if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
-
-    if (!isV2 && perspectiveCardId) {
-      onExitPerspective();
-      onSelectCard(null);
-      photoDragRef.current = null;
-      photoPinchRef.current = null;
-      stagePointersRef.current.clear();
-      return;
-    }
-
-    onSelectCard(null);
-    if (!photoUrl || (e.button !== 0 && e.pointerType === "mouse")) return;
-
-    stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (stagePointersRef.current.size === 2) {
-      const pts = Array.from(stagePointersRef.current.values());
-      const startDist = getPointerDistance(pts);
-      if (startDist > 10) {
-        photoDragRef.current = null;
-        photoPinchRef.current = {
-          startDist,
-          origScale: photoTransform.scale ?? 1,
-        };
-        e.currentTarget.setPointerCapture(e.pointerId);
-        return;
-      }
-    }
-
-    photoDragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: photoTransform.x,
-      origY: photoTransform.y,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleStagePointerMove = (e) => {
-    if (!isV2 && perspectiveCardId) return;
-
-    if (stagePointersRef.current.has(e.pointerId)) {
-      stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-
-    const pinch = photoPinchRef.current;
-    if (pinch && stagePointersRef.current.size >= 2) {
-      const pts = Array.from(stagePointersRef.current.values());
-      const dist = getPointerDistance(pts);
-      if (dist > 0 && pinch.startDist > 0) {
-        const nextScale =
-          Math.round(clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2.5) * 100) / 100;
-        onChangePhotoTransform({
-          ...photoTransform,
-          scale: nextScale,
-        });
-      }
-      return;
-    }
-
-    const drag = photoDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect || !rect.width || !rect.height) return;
-    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
-    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
-    onChangePhotoTransform({
-      ...photoTransform,
-      x: clamp(Math.round(drag.origX + dxPct), -50, 50),
-      y: clamp(Math.round(drag.origY + dyPct), -50, 50),
-    });
-  };
-
-  const handleStagePointerUp = (e) => {
-    stagePointersRef.current.delete(e.pointerId);
-    if (stagePointersRef.current.size < 2) {
-      photoPinchRef.current = null;
-    }
-    const drag = photoDragRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      photoDragRef.current = null;
-    }
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (_err) {
-      // ignore
+      showToast("Gagal mengekspor PNG. Coba hapus atau ganti sampul yang bermasalah.");
+    } finally {
+      setExportingAction("");
     }
   };
-
-  const is916 = ratio === "9:16";
-  const canClickStageToUpload = !photoUrl;
-  const isBlankCards = cards.length === 0;
-  const isAnyPerspectiveActive = !isV2 && Boolean(perspectiveCardId);
 
   return (
-    <section className="stage-column" aria-label="Pratinjau kanvas">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        hidden
-        onChange={handleFileChange}
+    <main className="workspace">
+      <CanvasStage
+        activePage={page}
+        ratio={ratio}
+        photoUrl={photoUrl}
+        photoTransform={photoTransform}
+        cards={cards}
+        selectedCardId={selectedCardId}
+        perspectiveCardId={perspectiveCardId}
+        newCardIds={newCardIds}
+        exportingAction={exportingAction}
+        onChangeRatio={handleChangeRatio}
+        onUploadPhoto={handleUploadPhoto}
+        onApplyPreset={handleApplyPreset}
+        onBlankCards={handleBlankCards}
+        onChangePhotoTransform={setPhotoTransform}
+        onSelectCard={handleSelectCard}
+        onTogglePerspective={handleTogglePerspective}
+        onExitPerspective={handleExitPerspective}
+        onMoveCard={handleMoveCard}
+        onMoveCorner={handleMoveCorner}
+        onSetRotation={handleSetRotation}
+        onSetCardScale={handleSetCardScale}
+        onDeleteCard={handleDeleteCard}
+        onDownload={handleDownload}
       />
 
-      <div className="stage-toolbar stage-toolbar-center">
-        <div className="segmented ratio-group" role="group" aria-label="Pilih rasio kanvas">
-          <button
-            type="button"
-            className={`seg-btn${is916 ? " is-active" : ""}`}
-            aria-pressed={is916}
-            onClick={() => onChangeRatio("9:16")}
-          >
-            9:16
-          </button>
-          <button
-            type="button"
-            className={`seg-btn${!is916 ? " is-active" : ""}`}
-            aria-pressed={!is916}
-            onClick={() => onChangeRatio("1:1")}
-          >
-            1:1
-          </button>
+      <EditorPanel
+        activePage={page}
+        cards={cards}
+        selectedCardId={selectedCardId}
+        isPerspectiveActive={Boolean(selectedCardId && perspectiveCardId === selectedCardId)}
+        hasCopiedFormat={Boolean(copiedFormat)}
+        searchQuery={searchQuery}
+        searchStatus={searchStatus}
+        searchResults={searchResults}
+        photoUrl={photoUrl}
+        photoTransform={photoTransform}
+        onSearchQueryChange={handleSearchQueryChange}
+        onSearchSubmit={handleSearchSubmit}
+        onClearSearch={handleClearSearch}
+        onAddTrack={handleAddOrReplaceTrack}
+        onSelectCard={handleSelectCard}
+        onTogglePerspective={handleTogglePerspective}
+        onMoveCard={handleMoveCard}
+        onSetRotation={handleSetRotation}
+        onSetCardScale={handleSetCardScale}
+        onSetCardStyle={handleSetCardStyle}
+        onCopyFormat={handleCopyFormat}
+        onPasteFormat={handlePasteFormat}
+        onPasteMirrorFormat={handlePasteMirrorFormat}
+        onResetCardTransform={handleResetCardTransform}
+        onDeleteCard={handleDeleteCard}
+        onClearAllCards={handleClearAllCards}
+        onChangePhotoTransform={setPhotoTransform}
+        onResetPhotoTransform={() => setPhotoTransform(DEFAULT_PHOTO_TRANSFORM)}
+      />
+    </main>
+  );
+}
+
+export default function App() {
+  const [activePage, setActivePage] = useState(() => loadActivePage());
+  const [toast, setToast] = useState("");
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((message) => {
+    setToast(message);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(""), 3200);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_PAGE_KEY, activePage);
+    } catch (_err) {
+      // ignore
+    }
+  }, [activePage]);
+
+  useEffect(() => {
+    return () => clearTimeout(toastTimerRef.current);
+  }, []);
+
+  return (
+    <div className="app-shell">
+      <Header activePage={activePage} onSwitchPage={setActivePage} />
+
+      <div hidden={activePage !== "v1"}>
+        <WorkspaceView page="v1" showToast={showToast} />
+      </div>
+      <div hidden={activePage !== "v2"}>
+        <WorkspaceView page="v2" showToast={showToast} />
+      </div>
+
+      <footer className="app-footer">
+        <a href="https://yushamedia.netlify.app" target="_blank" rel="noreferrer">
+          YushaMedia
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://yushagram.netlify.app/" target="_blank" rel="noreferrer">
+          YushaGram
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://saweria.co/refisiku" target="_blank" rel="noreferrer">
+          Support · saweria.co/refisiku
+        </a>
+      </footer>
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
         </div>
-      </div>
-
-      <div className="stage-shell">
-        <div
-          ref={stageRef}
-          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${canClickStageToUpload
-              ? " is-uploadable"
-              : isAnyPerspectiveActive
-                ? " is-perspective-locked"
-                : " is-photo-draggable"
-            }`}
-          tabIndex={0}
-          aria-label="Area kanvas foto dan kartu lagu"
-          onClick={(e) => {
-            if (
-              canClickStageToUpload &&
-              !isAnyPerspectiveActive &&
-              (e.target === e.currentTarget ||
-                e.target.classList?.contains("cards-layer") ||
-                e.target.closest?.(".stage-empty"))
-            ) {
-              openPhotoPicker();
-            }
-          }}
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={handleStagePointerUp}
-          onPointerCancel={handleStagePointerUp}
-        >
-          {photoUrl && (
-            <img
-              className="stage-photo"
-              src={photoUrl}
-              alt="Foto latar kanvas"
-              style={{
-                transform: `translate(${photoTransform.x}%, ${photoTransform.y}%) scale(${photoTransform.scale})`,
-              }}
-            />
-          )}
-
-          {!photoUrl && (
-            <div className="stage-empty">
-              <div className="empty-icon" aria-hidden="true">
-                +
-              </div>
-              <p className="empty-title">Unggah Foto</p>
-            </div>
-          )}
-
-          <div className="cards-layer" aria-live="polite">
-            {cards.map((card) => {
-              const isSelected = card.id === selectedCardId;
-              const isPerspective = !isV2 && isSelected && perspectiveCardId === card.id;
-              const isNew = !isSelected && newCardIds.includes(card.id);
-              const size = cardSizes[card.id];
-              const corners = isV2 ? createDefaultCorners() : card.corners || createDefaultCorners();
-              const rotZ = isV2 ? 0 : card.rotation || 0;
-              const cardScale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
-              const cardRadius = card.cardRadius ?? 12;
-              const radZ = (rotZ * Math.PI) / 180;
-              const cosZ = Math.cos(radZ);
-              const sinZ = Math.sin(radZ);
-              const rotPt = (px, py) => ({
-                x: px * cosZ - py * sinZ,
-                y: px * sinZ + py * cosZ,
-              });
-
-              const customDimensionStyle = {};
-              if (card.cardWidth != null) {
-                customDimensionStyle.width = `calc(${card.cardWidth}px * var(--stage-scale))`;
-                customDimensionStyle.minWidth = 0;
-                customDimensionStyle.maxWidth = "none";
-              }
-              if (!isV2) {
-                customDimensionStyle.borderRadius = `calc(${cardRadius}px * var(--stage-scale))`;
-                if (card.cardHeight != null) {
-                  customDimensionStyle.height = `calc(${card.cardHeight}px * var(--stage-scale))`;
-                  customDimensionStyle.display = "flex";
-                  customDimensionStyle.alignItems = "center";
-                }
-              }
-
-              const squareImgBoxStyle = {
-                borderRadius: `calc(${cardRadius}px * var(--stage-scale))`,
-                ...(card.cardHeight != null
-                  ? {
-                    height: `calc(${card.cardHeight}px * var(--stage-scale))`,
-                    aspectRatio: "auto",
-                  }
-                  : {}),
-              };
-
-              let cardStyle = {
-                ...customDimensionStyle,
-                transform: `translate(-50%, -50%) scale(${cardScale})`,
-              };
-
-              if (!isV2) {
-                if (size && hasCustomCorners(corners)) {
-                  const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
-                  cardStyle = {
-                    ...customDimensionStyle,
-                    transformOrigin: "0 0",
-                    transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
-                  };
-                } else {
-                  cardStyle = {
-                    ...customDimensionStyle,
-                    transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
-                  };
-                }
-              }
-
-              const scaledHalfW = size ? (size.w * cardScale) / 2 : 0;
-              const scaledHalfH = size ? (size.h * cardScale) / 2 : 0;
-
-              const handlePositions = size
-                ? (() => {
-                  if (isV2) {
-                    return {
-                      tl: { left: `${-scaledHalfW}px`, top: `${-scaledHalfH}px` },
-                      tr: { left: `${scaledHalfW}px`, top: `${-scaledHalfH}px` },
-                      br: { left: `${scaledHalfW}px`, top: `${scaledHalfH}px` },
-                      bl: { left: `${-scaledHalfW}px`, top: `${scaledHalfH}px` },
-                    };
-                  }
-                  const tl = rotPt(
-                    (-size.w / 2 + corners.tl.x * stageScale) * cardScale,
-                    (-size.h / 2 + corners.tl.y * stageScale) * cardScale
-                  );
-                  const tr = rotPt(
-                    (size.w / 2 + corners.tr.x * stageScale) * cardScale,
-                    (-size.h / 2 + corners.tr.y * stageScale) * cardScale
-                  );
-                  const br = rotPt(
-                    (size.w / 2 + corners.br.x * stageScale) * cardScale,
-                    (size.h / 2 + corners.br.y * stageScale) * cardScale
-                  );
-                  const bl = rotPt(
-                    (-size.w / 2 + corners.bl.x * stageScale) * cardScale,
-                    (size.h / 2 + corners.bl.y * stageScale) * cardScale
-                  );
-                  return {
-                    tl: { left: `${tl.x}px`, top: `${tl.y}px` },
-                    tr: { left: `${tr.x}px`, top: `${tr.y}px` },
-                    br: { left: `${br.x}px`, top: `${br.y}px` },
-                    bl: { left: `${bl.x}px`, top: `${bl.y}px` },
-                  };
-                })()
-                : null;
-
-              let deleteBtnStyle = { left: "60px", top: "-26px" };
-              let rotateBtnStyle = { left: "0px", top: "-42px" };
-              if (size) {
-                if (isV2) {
-                  deleteBtnStyle = {
-                    left: `${scaledHalfW}px`,
-                    top: `${-scaledHalfH - (isSelected ? 22 : 0)}px`,
-                  };
-                } else {
-                  const tr = rotPt(
-                    (size.w / 2 + corners.tr.x * stageScale) * cardScale,
-                    (-size.h / 2 + corners.tr.y * stageScale) * cardScale
-                  );
-                  deleteBtnStyle = {
-                    left: `${tr.x}px`,
-                    top: `${tr.y - (isSelected ? 22 : 0)}px`,
-                  };
-                  const topMid = rotPt(
-                    ((corners.tl.x + corners.tr.x) / 2) * stageScale * cardScale,
-                    (-size.h / 2 + ((corners.tl.y + corners.tr.y) / 2) * stageScale) * cardScale -
-                    20
-                  );
-                  rotateBtnStyle = { left: `${topMid.x}px`, top: `${topMid.y}px` };
-                }
-              }
-
-              return (
-                <div
-                  key={card.id}
-                  className={`song-card-anchor${isSelected ? " is-selected-anchor" : ""}`}
-                  style={{
-                    left: `${card.x}%`,
-                    top: `${card.y}%`,
-                  }}
-                >
-                  <div
-                    ref={(el) => {
-                      cardElRefs.current[card.id] = el;
-                    }}
-                    className={`song-card${isV2 ? " is-square" : ""}${isSelected ? " is-selected" : ""
-                      }${isPerspective ? " is-perspective" : ""}${isNew ? " is-new" : ""}`}
-                    style={cardStyle}
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) => handleCardPointerDown(e, card)}
-                    onPointerMove={(e) => handleCardPointerMove(e, card)}
-                    onPointerUp={handleCardPointerUp}
-                    onPointerCancel={handleCardPointerUp}
-                  >
-                    {isV2 ? (
-                      <div className="song-card-square-wrap">
-                        <div className="song-card-square-img-box" style={squareImgBoxStyle}>
-                          <img
-                            className="song-card-square-cover"
-                            src={card.coverUrl}
-                            alt={`Sampul ${card.title}`}
-                            crossOrigin="anonymous"
-                            draggable={false}
-                            onError={(e) => {
-                              e.currentTarget.src = makeCoverFallback(card.title);
-                            }}
-                          />
-                        </div>
-                        <p className="song-card-square-title">{card.title}</p>
-                        <p className="song-card-square-artist">{card.artist}</p>
-                      </div>
-                    ) : (
-                      <div className="song-card-main">
-                        <div className="song-card-cover-wrap">
-                          <img
-                            className="song-card-cover"
-                            src={card.coverUrl}
-                            alt={`Sampul ${card.title}`}
-                            crossOrigin="anonymous"
-                            draggable={false}
-                            onError={(e) => {
-                              e.currentTarget.src = makeCoverFallback(card.title);
-                            }}
-                          />
-                          <span className="cover-eq-badge" aria-hidden="true">
-                            <span />
-                            <span />
-                            <span />
-                          </span>
-                        </div>
-                        <div className="song-card-meta">
-                          <p className="song-card-title">{card.title}</p>
-                          <p className="song-card-artist">{card.artist}</p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {isSelected && (
-                    <button
-                      type="button"
-                      className="song-card-delete"
-                      style={deleteBtnStyle}
-                      title="Hapus kartu"
-                      aria-label={`Hapus ${card.title}`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteCard(card.id);
-                      }}
-                    >
-                      ×
-                    </button>
-                  )}
-
-                  {isSelected && !isV2 && (
-                    <button
-                      type="button"
-                      className="rotate-handle"
-                      style={rotateBtnStyle}
-                      title="Geser kiri/kanan untuk memutar kartu"
-                      aria-label={`Putar ${card.title}`}
-                      onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => handleRotatePointerDown(e, card)}
-                      onPointerMove={(e) => handleRotatePointerMove(e, card)}
-                      onPointerUp={handleRotatePointerUp}
-                      onPointerCancel={handleRotatePointerUp}
-                    >
-                      ↻
-                    </button>
-                  )}
-
-                  {(isSelected || isNew) &&
-                    handlePositions &&
-                    CORNER_KEYS.map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        className={`corner-handle${isNew ? " is-new" : ""}${isPerspective ? " is-perspective" : ""
-                          }`}
-                        style={handlePositions[key]}
-                        aria-label={
-                          isPerspective
-                            ? `Tarik sudut perspektif ${key.toUpperCase()}`
-                            : `Ubah ukuran dari sudut ${key.toUpperCase()}`
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => handleCornerPointerDown(e, card, key)}
-                        onPointerMove={(e) => handleCornerPointerMove(e, card, key)}
-                        onPointerUp={handleCornerPointerUp}
-                        onPointerCancel={handleCornerPointerUp}
-                      />
-                    ))}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto, present, dan unduh">
-        <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
-          Unggah Foto
-        </button>
-        <select
-          className="btn btn-outline"
-          aria-label="Pilih present kartu"
-          value=""
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val) onApplyPreset(val);
-          }}
-        >
-          <option value="" disabled>
-            Present
-          </option>
-          <option value="9:16">Present 1 (9:16 recommended)</option>
-          <option value="1:1">Present 2 (1:1 recommended)</option>
-        </select>
-        <button
-          type="button"
-          className={`btn btn-outline${isBlankCards ? " is-active-btn" : ""}`}
-          aria-pressed={isBlankCards}
-          onClick={onBlankCards}
-        >
-          Blank
-        </button>
-        <button
-          type="button"
-          className="btn btn-dark btn-icon"
-          disabled={Boolean(exportingAction)}
-          aria-label="Unduh PNG"
-          title="Unduh PNG"
-          onClick={onDownload}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-        </button>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }
