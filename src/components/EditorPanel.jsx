@@ -84,6 +84,15 @@ export default function EditorPanel({
             >
               Bersihkan
             </button>
+            {selectedCardId && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => onSelectCard(null)}
+              >
+                Batal Pilih
+              </button>
+            )}
           </div>
         </form>
 
