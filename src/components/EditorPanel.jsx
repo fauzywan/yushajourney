@@ -271,7 +271,7 @@ export default function EditorPanel({
                   className="range-slider"
                   aria-label={`Slider ukuran ${selectedCard.title}`}
                   min={50}
-                  max={200}
+                  max={Math.max(200, scalePct)}
                   step={1}
                   value={scalePct}
                   onChange={(e) => onSetCardScale(selectedCard.id, Number(e.target.value) / 100)}
@@ -281,7 +281,6 @@ export default function EditorPanel({
                   className="input-field num-input"
                   aria-label={`Angka ukuran ${selectedCard.title}`}
                   min={50}
-                  max={200}
                   step={1}
                   value={scalePct}
                   onChange={(e) =>

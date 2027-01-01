@@ -22,7 +22,7 @@ export default function CanvasStage({
   exportingAction,
   onChangeRatio,
   onUploadPhoto,
-  onPreset1Cards,
+  onApplyPreset,
   onBlankCards,
   onChangePhotoTransform,
   onSelectCard,
@@ -171,13 +171,13 @@ export default function CanvasStage({
       cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Pinch-to-zoom card with 2 fingers
+    // Pinch-to-zoom card with 2 fingers (no max limit)
     const pinch = cardPinchRef.current;
     if (pinch && pinch.cardId === card.id && cardPointersRef.current.size >= 2) {
       const pts = Array.from(cardPointersRef.current.values());
       const dist = getPointerDistance(pts);
       if (dist > 0 && pinch.startDist > 0) {
-        onSetCardScale(card.id, clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2));
+        onSetCardScale(card.id, Math.max(0.5, pinch.origScale * (dist / pinch.startDist)));
       }
       return;
     }
@@ -258,7 +258,7 @@ export default function CanvasStage({
       const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
       const signY = cornerKey === "br" || cornerKey === "bl" ? 1 : -1;
       const delta = (signX * rawDx + signY * rawDy) / 140;
-      onSetCardScale(card.id, clamp(drag.origScale + delta, 0.5, 2));
+      onSetCardScale(card.id, Math.max(0.5, drag.origScale + delta));
       return;
     }
 
@@ -732,9 +732,21 @@ export default function CanvasStage({
         <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
           Unggah Foto
         </button>
-        <button type="button" className="btn btn-outline" onClick={onPreset1Cards}>
-          Preset 1
-        </button>
+        <select
+          className="btn btn-outline"
+          aria-label="Pilih preset kartu"
+          value=""
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val) onApplyPreset(val);
+          }}
+        >
+          <option value="" disabled>
+            Preset
+          </option>
+          <option value="9:16">Preset 1</option>
+          <option value="1:1">Preset 2</option>
+        </select>
         <button
           type="button"
           className={`btn btn-outline${isBlankCards ? " is-active-btn" : ""}`}
