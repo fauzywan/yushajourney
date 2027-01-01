@@ -1072,3 +1072,36 @@ body {
 .export-bar.export-bar-bg {
   grid-template-columns: 1fr auto auto auto;
 }
+
+/* Atur Foto di dalam sidebar */
+.editor-column .photo-transform-card {
+  max-width: none;
+}
+
+@media (max-width: 900px) {
+  .canvas-stage.ratio-9-16 {
+    max-width: 240px;
+  }
+
+  .canvas-stage.ratio-1-1 {
+    max-width: 270px;
+  }
+}
+
+@media (max-width: 520px) {
+  .canvas-stage.ratio-9-16 {
+    width: 72%;
+    max-width: 240px;
+  }
+
+  .canvas-stage.ratio-1-1 {
+    width: 82%;
+    max-width: 270px;
+  }
+
+  .export-bar.export-bar-bg {
+    max-width: 340px;
+    grid-template-columns: 1fr auto auto auto;
+    gap: 6px;
+  }
+}

@@ -27,7 +27,6 @@ export default function CanvasStage({
   onBlankPage,
   onPreset1Bg,
   onChangePhotoTransform,
-  onResetPhotoTransform,
   onSelectCard,
   onMoveCard,
   onMoveCorner,
@@ -52,6 +51,7 @@ export default function CanvasStage({
   const isSquareFormat = cardFormat === "square";
   const allowPerspective = !isSquareFormat;
   const isPreset1Active = !isBlankPage && photoUrl === SAMPLE_PHOTO_URL;
+  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
 
   useEffect(() => {
     if (!uniformLock) return undefined;
@@ -71,7 +71,7 @@ export default function CanvasStage({
     const updateScale = () => {
       const width = stageEl.getBoundingClientRect().width;
       if (width > 0) {
-        const scale = clamp(width / REF_STAGE_WIDTH, 0.7, 1.15);
+        const scale = clamp(width / REF_STAGE_WIDTH, 0.55, 1.15);
         setStageScale(scale);
         stageEl.style.setProperty("--stage-scale", scale.toFixed(3));
       }
@@ -313,7 +313,7 @@ export default function CanvasStage({
   const handleStagePointerDown = (e) => {
     if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
     onSelectCard(null);
-    if (!photoUrl || isBlankPage || (e.button !== 0 && e.pointerType === "mouse")) return;
+    if (!hasPhoto || (e.button !== 0 && e.pointerType === "mouse")) return;
     photoDragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -350,8 +350,6 @@ export default function CanvasStage({
   };
 
   const is916 = ratio === "9:16";
-  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
-  const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
 
   return (
     <section className="stage-column" aria-label="Pratinjau kanvas">
@@ -603,10 +601,10 @@ export default function CanvasStage({
                         key={key}
                         type="button"
                         className={`corner-handle${isNew && !isSelected
-                            ? " is-new"
-                            : isSquareFormat || uniformLock
-                              ? " is-uniform"
-                              : ""
+                          ? " is-new"
+                          : isSquareFormat || uniformLock
+                            ? " is-uniform"
+                            : ""
                           }`}
                         style={handlePositions[key]}
                         aria-label={
@@ -675,136 +673,6 @@ export default function CanvasStage({
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
         </button>
-      </div>
-
-      <div className="photo-transform-card">
-        <div className="panel-head">
-          <h2>Atur Foto</h2>
-          <button
-            type="button"
-            className="btn btn-outline btn-xs"
-            disabled={!hasPhoto}
-            onClick={onResetPhotoTransform}
-          >
-            Reset Foto
-          </button>
-        </div>
-
-        <div className="slider-group">
-          <div className="slider-row">
-            <label className="slider-label" htmlFor="photoScaleRange">
-              Ukuran Foto
-            </label>
-            <input
-              id="photoScaleRange"
-              type="range"
-              className="range-slider"
-              min={50}
-              max={250}
-              step={5}
-              disabled={!hasPhoto}
-              value={photoScalePct}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  scale: clamp(Number(e.target.value) / 100, 0.5, 2.5),
-                })
-              }
-            />
-            <input
-              type="number"
-              className="input-field num-input"
-              aria-label="Ukuran foto persen"
-              min={50}
-              max={250}
-              step={5}
-              disabled={!hasPhoto}
-              value={photoScalePct}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  scale: clamp((Number(e.target.value) || 100) / 100, 0.5, 2.5),
-                })
-              }
-            />
-          </div>
-
-          <div className="slider-row">
-            <label className="slider-label" htmlFor="photoXRange">
-              Posisi X
-            </label>
-            <input
-              id="photoXRange"
-              type="range"
-              className="range-slider"
-              min={-50}
-              max={50}
-              step={1}
-              disabled={!hasPhoto}
-              value={photoTransform.x}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  x: clamp(Number(e.target.value), -50, 50),
-                })
-              }
-            />
-            <input
-              type="number"
-              className="input-field num-input"
-              aria-label="Posisi X foto"
-              min={-50}
-              max={50}
-              step={1}
-              disabled={!hasPhoto}
-              value={photoTransform.x}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  x: clamp(Number(e.target.value) || 0, -50, 50),
-                })
-              }
-            />
-          </div>
-
-          <div className="slider-row">
-            <label className="slider-label" htmlFor="photoYRange">
-              Posisi Y
-            </label>
-            <input
-              id="photoYRange"
-              type="range"
-              className="range-slider"
-              min={-50}
-              max={50}
-              step={1}
-              disabled={!hasPhoto}
-              value={photoTransform.y}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  y: clamp(Number(e.target.value), -50, 50),
-                })
-              }
-            />
-            <input
-              type="number"
-              className="input-field num-input"
-              aria-label="Posisi Y foto"
-              min={-50}
-              max={50}
-              step={1}
-              disabled={!hasPhoto}
-              value={photoTransform.y}
-              onChange={(e) =>
-                onChangePhotoTransform({
-                  ...photoTransform,
-                  y: clamp(Number(e.target.value) || 0, -50, 50),
-                })
-              }
-            />
-          </div>
-        </div>
       </div>
     </section>
   );

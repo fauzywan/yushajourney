@@ -53,9 +53,9 @@ function normalizeCardForFormat(card, cardFormat) {
 function loadActivePage() {
   try {
     const saved = window.localStorage.getItem(STORAGE_PAGE_KEY);
-    return saved === "v1" || saved === "v2" ? saved : "v2";
+    return saved === "v1" || saved === "v2" ? saved : "v1";
   } catch (_err) {
-    return "v2";
+    return "v1";
   }
 }
 
@@ -637,6 +637,8 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
     }
   };
 
+  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
+
   return (
     <main className="workspace" style={isActive ? undefined : { display: "none" }}>
       <CanvasStage
@@ -655,7 +657,6 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
         onBlankPage={handleBlankPage}
         onPreset1Bg={handlePreset1Bg}
         onChangePhotoTransform={setPhotoTransform}
-        onResetPhotoTransform={() => setPhotoTransform(DEFAULT_PHOTO_TRANSFORM)}
         onSelectCard={handleSelectCard}
         onMoveCard={handleMoveCard}
         onMoveCorner={handleMoveCorner}
@@ -671,6 +672,8 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
         cards={cards}
         selectedCardId={selectedCardId}
         hasCopiedFormat={Boolean(copiedFormat)}
+        hasPhoto={hasPhoto}
+        photoTransform={photoTransform}
         searchQuery={searchQuery}
         searchStatus={searchStatus}
         searchResults={searchResults}
@@ -682,6 +685,8 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
         onMoveCard={handleMoveCard}
         onSetRotation={handleSetRotation}
         onSetScale={handleSetScale}
+        onChangePhotoTransform={setPhotoTransform}
+        onResetPhotoTransform={() => setPhotoTransform(DEFAULT_PHOTO_TRANSFORM)}
         onCopyFormat={handleCopyFormat}
         onPasteFormat={handlePasteFormat}
         onPasteMirrorFormat={handlePasteMirrorFormat}

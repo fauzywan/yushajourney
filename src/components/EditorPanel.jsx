@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { MAX_CARDS } from "../constants.js";
+import { MAX_CARDS, clamp } from "../constants.js";
 import { makeCoverFallback } from "../utils/artwork.js";
 
 function getCardScale(card, cardFormat) {
@@ -13,6 +13,8 @@ export default function EditorPanel({
   cards,
   selectedCardId,
   hasCopiedFormat,
+  hasPhoto = false,
+  photoTransform = { x: 0, y: 0, scale: 1 },
   searchQuery,
   searchStatus,
   searchResults,
@@ -24,6 +26,8 @@ export default function EditorPanel({
   onMoveCard,
   onSetRotation,
   onSetScale,
+  onChangePhotoTransform,
+  onResetPhotoTransform,
   onCopyFormat,
   onPasteFormat,
   onPasteMirrorFormat,
@@ -34,6 +38,14 @@ export default function EditorPanel({
   const searchInputRef = useRef(null);
   const allowPerspective = cardFormat !== "square";
   const hasSelection = Boolean(selectedCardId);
+  const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
+
+  // Urutkan tampilan agar kartu yang sedang dipilih selalu di posisi paling atas
+  const orderedCards = selectedCardId
+    ? [...cards].sort((a, b) =>
+      a.id === selectedCardId ? -1 : b.id === selectedCardId ? 1 : 0
+    )
+    : cards;
 
   return (
     <aside className="editor-column" aria-label="Cari dan pilih lagu">
@@ -139,9 +151,9 @@ export default function EditorPanel({
           </button>
         </div>
 
-        {cards.length > 0 && (
+        {orderedCards.length > 0 && (
           <ul className="cards-list" aria-label="Daftar kartu di kanvas">
-            {cards.map((card) => {
+            {orderedCards.map((card) => {
               const isSelected = card.id === selectedCardId;
               const scalePct = Math.round(getCardScale(card, cardFormat) * 100);
               const posX = Math.round((card.x ?? 50) * 10) / 10;
@@ -334,6 +346,136 @@ export default function EditorPanel({
             })}
           </ul>
         )}
+      </section>
+
+      <section className="panel-card photo-transform-card">
+        <div className="panel-head">
+          <h2>Atur Foto</h2>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs"
+            disabled={!hasPhoto}
+            onClick={onResetPhotoTransform}
+          >
+            Reset Foto
+          </button>
+        </div>
+
+        <div className="slider-group">
+          <div className="slider-row">
+            <label className="slider-label" htmlFor="photoScaleRange">
+              Ukuran Foto
+            </label>
+            <input
+              id="photoScaleRange"
+              type="range"
+              className="range-slider"
+              min={50}
+              max={250}
+              step={5}
+              disabled={!hasPhoto}
+              value={photoScalePct}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  scale: clamp(Number(e.target.value) / 100, 0.5, 2.5),
+                })
+              }
+            />
+            <input
+              type="number"
+              className="input-field num-input"
+              aria-label="Ukuran foto persen"
+              min={50}
+              max={250}
+              step={5}
+              disabled={!hasPhoto}
+              value={photoScalePct}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  scale: clamp((Number(e.target.value) || 100) / 100, 0.5, 2.5),
+                })
+              }
+            />
+          </div>
+
+          <div className="slider-row">
+            <label className="slider-label" htmlFor="photoXRange">
+              Posisi X
+            </label>
+            <input
+              id="photoXRange"
+              type="range"
+              className="range-slider"
+              min={-50}
+              max={50}
+              step={1}
+              disabled={!hasPhoto}
+              value={photoTransform.x}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  x: clamp(Number(e.target.value), -50, 50),
+                })
+              }
+            />
+            <input
+              type="number"
+              className="input-field num-input"
+              aria-label="Posisi X foto"
+              min={-50}
+              max={50}
+              step={1}
+              disabled={!hasPhoto}
+              value={photoTransform.x}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  x: clamp(Number(e.target.value) || 0, -50, 50),
+                })
+              }
+            />
+          </div>
+
+          <div className="slider-row">
+            <label className="slider-label" htmlFor="photoYRange">
+              Posisi Y
+            </label>
+            <input
+              id="photoYRange"
+              type="range"
+              className="range-slider"
+              min={-50}
+              max={50}
+              step={1}
+              disabled={!hasPhoto}
+              value={photoTransform.y}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  y: clamp(Number(e.target.value), -50, 50),
+                })
+              }
+            />
+            <input
+              type="number"
+              className="input-field num-input"
+              aria-label="Posisi Y foto"
+              min={-50}
+              max={50}
+              step={1}
+              disabled={!hasPhoto}
+              value={photoTransform.y}
+              onChange={(e) =>
+                onChangePhotoTransform({
+                  ...photoTransform,
+                  y: clamp(Number(e.target.value) || 0, -50, 50),
+                })
+              }
+            />
+          </div>
+        </div>
       </section>
     </aside>
   );
