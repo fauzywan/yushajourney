@@ -285,7 +285,7 @@ function WorkspaceView({ page, showToast }) {
         })
       );
     }
-    showToast(`Diubah ke ${nextRatio === "9:16" ? "Preset 1" : "Preset 2"}.`);
+    showToast(`Rasio diubah ke ${nextRatio}.`);
   };
 
   const handlePreset1Cards = () => {
@@ -296,7 +296,7 @@ function WorkspaceView({ page, showToast }) {
     setSelectedCardId(null);
     setPerspectiveCardId(null);
     setNewCardIds([]);
-    showToast(`${ratio === "9:16" ? "Preset 1" : "Preset 2"} diterapkan.`);
+    showToast("Preset 1 diterapkan.");
   };
 
   const handleBlankCards = () => {

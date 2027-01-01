@@ -74,16 +74,18 @@ export default function EditorPanel({
             <button type="submit" className="btn btn-primary btn-sm">
               Cari
             </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() => {
-                onClearSearch();
-                searchInputRef.current?.focus();
-              }}
-            >
-              Bersihkan
-            </button>
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  onClearSearch();
+                  searchInputRef.current?.focus();
+                }}
+              >
+                Bersihkan
+              </button>
+            )}
             {selectedCardId && (
               <button
                 type="button"

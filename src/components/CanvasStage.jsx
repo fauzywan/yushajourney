@@ -434,14 +434,14 @@ export default function CanvasStage({
       />
 
       <div className="stage-toolbar stage-toolbar-center">
-        <div className="segmented ratio-group" role="group" aria-label="Pilih preset kanvas">
+        <div className="segmented ratio-group" role="group" aria-label="Pilih rasio kanvas">
           <button
             type="button"
             className={`seg-btn${is916 ? " is-active" : ""}`}
             aria-pressed={is916}
             onClick={() => onChangeRatio("9:16")}
           >
-            Preset 1
+            9:16
           </button>
           <button
             type="button"
@@ -449,7 +449,7 @@ export default function CanvasStage({
             aria-pressed={!is916}
             onClick={() => onChangeRatio("1:1")}
           >
-            Preset 2
+            1:1
           </button>
         </div>
       </div>
