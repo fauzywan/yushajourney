@@ -94,7 +94,7 @@ function loadWorkspace(page) {
   }
 }
 
-function WorkspaceView({ page, showToast }) {
+function WorkspaceView({ page, isActive, showToast }) {
   const isV2 = page === "v2";
   const editorPage = isV2 ? "corner" : "slider";
   const initialRef = useRef(null);
@@ -160,12 +160,13 @@ function WorkspaceView({ page, showToast }) {
 
   // Global click-outside deselect & exit perspective mode
   useEffect(() => {
+    if (!isActive || (!selectedCardId && !perspectiveCardId)) return undefined;
+
     const handleGlobalDown = (e) => {
-      if (!selectedCardId && !perspectiveCardId) return;
       const target = e.target;
       if (
         target?.closest?.(
-          ".song-card-anchor, .editor-column, .stage-toolbar, .export-bar, .app-header, .toast"
+          ".song-card-anchor, .corner-handle, .rotate-handle, .song-card-delete, .search-panel, .cards-panel, .toast"
         )
       ) {
         return;
@@ -173,9 +174,10 @@ function WorkspaceView({ page, showToast }) {
       setPerspectiveCardId(null);
       setSelectedCardId(null);
     };
-    document.addEventListener("pointerdown", handleGlobalDown);
-    return () => document.removeEventListener("pointerdown", handleGlobalDown);
-  }, [selectedCardId, perspectiveCardId]);
+
+    document.addEventListener("pointerdown", handleGlobalDown, true);
+    return () => document.removeEventListener("pointerdown", handleGlobalDown, true);
+  }, [isActive, selectedCardId, perspectiveCardId]);
 
   const handleCopyFormat = useCallback(
     (card) => {
@@ -241,6 +243,8 @@ function WorkspaceView({ page, showToast }) {
 
   // Scoped Ctrl/Cmd+C and Ctrl/Cmd+V shortcuts
   useEffect(() => {
+    if (!isActive) return undefined;
+
     const handleKeyDown = (e) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.shiftKey || e.altKey) return;
@@ -270,7 +274,7 @@ function WorkspaceView({ page, showToast }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
+  }, [isActive, cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
 
   const handleChangeRatio = (nextRatio) => {
     if (nextRatio === ratio) return;
@@ -400,6 +404,7 @@ function WorkspaceView({ page, showToast }) {
             : c
         )
       );
+      handleClearSearch();
       showToast(`Diganti ke: ${track.trackName || "Tanpa judul"}`);
       return;
     }
@@ -659,10 +664,10 @@ export default function App() {
       <Header activePage={activePage} onSwitchPage={setActivePage} />
 
       <div hidden={activePage !== "v1"}>
-        <WorkspaceView page="v1" showToast={showToast} />
+        <WorkspaceView page="v1" isActive={activePage === "v1"} showToast={showToast} />
       </div>
       <div hidden={activePage !== "v2"}>
-        <WorkspaceView page="v2" showToast={showToast} />
+        <WorkspaceView page="v2" isActive={activePage === "v2"} showToast={showToast} />
       </div>
 
       <footer className="app-footer">

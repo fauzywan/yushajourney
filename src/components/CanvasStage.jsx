@@ -147,12 +147,6 @@ export default function CanvasStage({
 
     lastCardTapRef.current = { id: card.id, time: now };
 
-    // Lock card dragging while perspective mode is active on this card
-    if (isCardInPerspective) {
-      dragRef.current = null;
-      return;
-    }
-
     onSelectCard(card.id);
     dragRef.current = {
       cardId: card.id,
@@ -182,7 +176,6 @@ export default function CanvasStage({
       return;
     }
 
-    if (!isV2 && perspectiveCardId === card.id) return;
     const drag = dragRef.current;
     if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
     const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
@@ -379,7 +372,8 @@ export default function CanvasStage({
       const pts = Array.from(stagePointersRef.current.values());
       const dist = getPointerDistance(pts);
       if (dist > 0 && pinch.startDist > 0) {
-        const nextScale = Math.round(clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2.5) * 100) / 100;
+        const nextScale =
+          Math.round(clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2.5) * 100) / 100;
         onChangePhotoTransform({
           ...photoTransform,
           scale: nextScale,
@@ -575,7 +569,6 @@ export default function CanvasStage({
 
               let deleteBtnStyle = { left: "60px", top: "-26px" };
               let rotateBtnStyle = { left: "0px", top: "-42px" };
-              let exitPillStyle = { left: "0px", top: "48px" };
               if (size) {
                 if (isV2) {
                   deleteBtnStyle = {
@@ -597,13 +590,6 @@ export default function CanvasStage({
                     20
                   );
                   rotateBtnStyle = { left: `${topMid.x}px`, top: `${topMid.y}px` };
-
-                  const bottomMid = rotPt(
-                    ((corners.bl.x + corners.br.x) / 2) * stageScale * cardScale,
-                    (size.h / 2 + ((corners.bl.y + corners.br.y) / 2) * stageScale) * cardScale +
-                    24
-                  );
-                  exitPillStyle = { left: `${bottomMid.x}px`, top: `${bottomMid.y}px` };
                 }
               }
 
@@ -704,21 +690,6 @@ export default function CanvasStage({
                       onPointerCancel={handleRotatePointerUp}
                     >
                       ↻
-                    </button>
-                  )}
-
-                  {isPerspective && (
-                    <button
-                      type="button"
-                      className="perspective-exit-pill"
-                      style={exitPillStyle}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onExitPerspective();
-                      }}
-                    >
-                      Keluar Perspektif
                     </button>
                   )}
 
