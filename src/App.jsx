@@ -159,25 +159,6 @@ function WorkspaceView({ page, isActive, showToast }) {
   }, []);
 
   // Global click-outside deselect & exit perspective mode
-  useEffect(() => {
-    if (!isActive || (!selectedCardId && !perspectiveCardId)) return undefined;
-
-    const handleGlobalDown = (e) => {
-      const target = e.target;
-      if (
-        target?.closest?.(
-          ".song-card-anchor, .corner-handle, .rotate-handle, .song-card-delete, .search-panel, .cards-panel, .toast"
-        )
-      ) {
-        return;
-      }
-      setPerspectiveCardId(null);
-      setSelectedCardId(null);
-    };
-
-    document.addEventListener("pointerdown", handleGlobalDown, true);
-    return () => document.removeEventListener("pointerdown", handleGlobalDown, true);
-  }, [isActive, selectedCardId, perspectiveCardId]);
 
   const handleCopyFormat = useCallback(
     (card) => {
