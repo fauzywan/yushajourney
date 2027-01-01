@@ -22,6 +22,7 @@ export default function EditorPanel({
   onMoveCard,
   onSetRotation,
   onSetCardScale,
+  onSetCardStyle,
   onCopyFormat,
   onPasteFormat,
   onPasteMirrorFormat,
@@ -38,6 +39,11 @@ export default function EditorPanel({
   const scalePct = selectedCard
     ? Math.round((isV2 ? selectedCard.scaleSquare ?? 0.84 : selectedCard.scaleCard ?? 1) * 100)
     : 100;
+  const defaultWidth = isV2 ? 108 : 190;
+  const defaultHeight = isV2 ? 108 : 58;
+  const cardWidthVal = selectedCard?.cardWidth ?? defaultWidth;
+  const cardHeightVal = selectedCard?.cardHeight ?? defaultHeight;
+  const cardRadiusVal = selectedCard?.cardRadius ?? 12;
 
   return (
     <aside className="editor-column" aria-label="Cari dan atur kartu lagu">
@@ -150,7 +156,7 @@ export default function EditorPanel({
 
         {!selectedCard ? (
           <p className="muted-note">
-            Pilih kartu di kanvas untuk mengatur posisi, ukuran{isV2 ? "" : ", rotasi, dan perspektif"}.
+            Pilih kartu di kanvas untuk mengatur posisi, ukuran, lebar, panjang, rounded{isV2 ? "" : ", rotasi, dan perspektif"}.
           </p>
         ) : (
           <div className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}>
@@ -285,6 +291,93 @@ export default function EditorPanel({
                   value={scalePct}
                   onChange={(e) =>
                     onSetCardScale(selectedCard.id, (Number(e.target.value) || 100) / 100)
+                  }
+                />
+              </div>
+
+              <div className="slider-row">
+                <span className="slider-label">Lebar (px)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider lebar ${selectedCard.title}`}
+                  min={60}
+                  max={Math.max(360, cardWidthVal)}
+                  step={1}
+                  value={cardWidthVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, { cardWidth: Number(e.target.value) })
+                  }
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka lebar ${selectedCard.title}`}
+                  min={60}
+                  step={1}
+                  value={cardWidthVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, {
+                      cardWidth: Math.max(60, Number(e.target.value) || defaultWidth),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="slider-row">
+                <span className="slider-label">Panjang (px)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider panjang ${selectedCard.title}`}
+                  min={44}
+                  max={Math.max(360, cardHeightVal)}
+                  step={1}
+                  value={cardHeightVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, { cardHeight: Number(e.target.value) })
+                  }
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka panjang ${selectedCard.title}`}
+                  min={44}
+                  step={1}
+                  value={cardHeightVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, {
+                      cardHeight: Math.max(44, Number(e.target.value) || defaultHeight),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="slider-row">
+                <span className="slider-label">Rounded (px)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider rounded ${selectedCard.title}`}
+                  min={0}
+                  max={Math.max(80, cardRadiusVal)}
+                  step={1}
+                  value={cardRadiusVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, { cardRadius: Number(e.target.value) })
+                  }
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka rounded ${selectedCard.title}`}
+                  min={0}
+                  step={1}
+                  value={cardRadiusVal}
+                  onChange={(e) =>
+                    onSetCardStyle(selectedCard.id, {
+                      cardRadius: Math.max(0, Number(e.target.value) || 0),
+                    })
                   }
                 />
               </div>

@@ -34,8 +34,19 @@ function loadActivePage() {
   }
 }
 
+function normalizeOptionalSize(val, min) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(min, Math.round(num));
+}
+
 function normalizeCardForFormat(card, page) {
   const isV2 = page === "v2";
+  const cardWidth = normalizeOptionalSize(card.cardWidth, 60);
+  const cardHeight = normalizeOptionalSize(card.cardHeight, 44);
+  const cardRadius = Math.max(0, Math.round(Number(card.cardRadius ?? 12) || 0));
+
   if (isV2) {
     return {
       ...card,
@@ -45,6 +56,9 @@ function normalizeCardForFormat(card, page) {
       corners: createDefaultCorners(),
       scaleSquare: Math.max(0.5, Number(card.scaleSquare ?? 0.84) || 0.84),
       scaleCard: Math.max(0.5, Number(card.scaleCard ?? 1) || 1),
+      cardWidth,
+      cardHeight,
+      cardRadius,
     };
   }
   return {
@@ -55,6 +69,9 @@ function normalizeCardForFormat(card, page) {
     corners: card.corners || createDefaultCorners(),
     scaleCard: Math.max(0.5, Number(card.scaleCard ?? 1) || 1),
     scaleSquare: Math.max(0.5, Number(card.scaleSquare ?? 0.84) || 0.84),
+    cardWidth,
+    cardHeight,
+    cardRadius,
   };
 }
 
@@ -166,6 +183,9 @@ function WorkspaceView({ page, showToast }) {
         tiltY: isV2 ? 0 : card.tiltY || 0,
         scaleCard: card.scaleCard ?? 1,
         scaleSquare: card.scaleSquare ?? 0.84,
+        cardWidth: card.cardWidth ?? null,
+        cardHeight: card.cardHeight ?? null,
+        cardRadius: card.cardRadius ?? 12,
         corners: isV2
           ? createDefaultCorners()
           : {
@@ -191,6 +211,9 @@ function WorkspaceView({ page, showToast }) {
               {
                 ...c,
                 scaleSquare: copiedFormat.scaleSquare ?? c.scaleSquare ?? 0.84,
+                cardWidth: copiedFormat.cardWidth ?? null,
+                cardHeight: copiedFormat.cardHeight ?? null,
+                cardRadius: copiedFormat.cardRadius ?? 12,
               },
               page
             );
@@ -202,6 +225,9 @@ function WorkspaceView({ page, showToast }) {
               tiltX: copiedFormat.tiltX,
               tiltY: copiedFormat.tiltY,
               scaleCard: copiedFormat.scaleCard ?? c.scaleCard ?? 1,
+              cardWidth: copiedFormat.cardWidth ?? null,
+              cardHeight: copiedFormat.cardHeight ?? null,
+              cardRadius: copiedFormat.cardRadius ?? 12,
               corners: {
                 tl: { ...copiedFormat.corners.tl },
                 tr: { ...copiedFormat.corners.tr },
@@ -410,6 +436,9 @@ function WorkspaceView({ page, showToast }) {
         tiltY: 0,
         scaleCard: 1,
         scaleSquare: 0.84,
+        cardWidth: null,
+        cardHeight: null,
+        cardRadius: 12,
         corners: createDefaultCorners(),
       },
       page
@@ -471,6 +500,18 @@ function WorkspaceView({ page, showToast }) {
     [isV2]
   );
 
+  const handleSetCardStyle = useCallback(
+    (cardId, patch) => {
+      setCards((prev) =>
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          return normalizeCardForFormat({ ...c, ...patch }, page);
+        })
+      );
+    },
+    [page]
+  );
+
   const handlePasteMirrorFormat = (cardId) => {
     if (!copiedFormat || isV2) return;
     const cf = copiedFormat;
@@ -484,6 +525,9 @@ function WorkspaceView({ page, showToast }) {
               tiltX: cf.tiltX,
               tiltY: -cf.tiltY,
               scaleCard: cf.scaleCard ?? c.scaleCard ?? 1,
+              cardWidth: cf.cardWidth ?? null,
+              cardHeight: cf.cardHeight ?? null,
+              cardRadius: cf.cardRadius ?? 12,
               corners: {
                 tl: { x: -cf.corners.tr.x, y: cf.corners.tr.y },
                 tr: { x: -cf.corners.tl.x, y: cf.corners.tl.y },
@@ -510,6 +554,9 @@ function WorkspaceView({ page, showToast }) {
             tiltY: 0,
             scaleCard: 1,
             scaleSquare: 0.84,
+            cardWidth: null,
+            cardHeight: null,
+            cardRadius: 12,
             corners: createDefaultCorners(),
           }
           : c
@@ -604,6 +651,7 @@ function WorkspaceView({ page, showToast }) {
         onMoveCard={handleMoveCard}
         onSetRotation={handleSetRotation}
         onSetCardScale={handleSetCardScale}
+        onSetCardStyle={handleSetCardStyle}
         onCopyFormat={handleCopyFormat}
         onPasteFormat={handlePasteFormat}
         onPasteMirrorFormat={handlePasteMirrorFormat}

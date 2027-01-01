@@ -112,7 +112,6 @@ export default function CanvasStage({
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
 
-    // Track pointers for 2-finger pinch-to-zoom on card
     cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const isCardInPerspective = !isV2 && perspectiveCardId === card.id;
 
@@ -147,7 +146,6 @@ export default function CanvasStage({
 
     lastCardTapRef.current = { id: card.id, time: now };
 
-    // Lock card dragging while perspective mode is active on this card
     if (isCardInPerspective) {
       dragRef.current = null;
       return;
@@ -171,7 +169,6 @@ export default function CanvasStage({
       cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Pinch-to-zoom card with 2 fingers (no max limit)
     const pinch = cardPinchRef.current;
     if (pinch && pinch.cardId === card.id && cardPointersRef.current.size >= 2) {
       const pts = Array.from(cardPointersRef.current.values());
@@ -326,7 +323,6 @@ export default function CanvasStage({
   const handleStagePointerDown = (e) => {
     if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
 
-    // Exit perspective mode without dragging/zooming photo
     if (!isV2 && perspectiveCardId) {
       onExitPerspective();
       onSelectCard(null);
@@ -341,7 +337,6 @@ export default function CanvasStage({
 
     stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Start 2-finger pinch-to-zoom on background photo
     if (stagePointersRef.current.size === 2) {
       const pts = Array.from(stagePointersRef.current.values());
       const startDist = getPointerDistance(pts);
@@ -373,7 +368,6 @@ export default function CanvasStage({
       stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Pinch-to-zoom background photo with 2 fingers
     const pinch = photoPinchRef.current;
     if (pinch && stagePointersRef.current.size >= 2) {
       const pts = Array.from(stagePointersRef.current.values());
@@ -510,6 +504,7 @@ export default function CanvasStage({
               const corners = isV2 ? createDefaultCorners() : card.corners || createDefaultCorners();
               const rotZ = isV2 ? 0 : card.rotation || 0;
               const cardScale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
+              const cardRadius = card.cardRadius ?? 12;
               const radZ = (rotZ * Math.PI) / 180;
               const cosZ = Math.cos(radZ);
               const sinZ = Math.sin(radZ);
@@ -518,7 +513,33 @@ export default function CanvasStage({
                 y: px * sinZ + py * cosZ,
               });
 
+              const customDimensionStyle = {};
+              if (card.cardWidth != null) {
+                customDimensionStyle.width = `calc(${card.cardWidth}px * var(--stage-scale))`;
+                customDimensionStyle.minWidth = 0;
+                customDimensionStyle.maxWidth = "none";
+              }
+              if (!isV2) {
+                customDimensionStyle.borderRadius = `calc(${cardRadius}px * var(--stage-scale))`;
+                if (card.cardHeight != null) {
+                  customDimensionStyle.height = `calc(${card.cardHeight}px * var(--stage-scale))`;
+                  customDimensionStyle.display = "flex";
+                  customDimensionStyle.alignItems = "center";
+                }
+              }
+
+              const squareImgBoxStyle = {
+                borderRadius: `calc(${cardRadius}px * var(--stage-scale))`,
+                ...(card.cardHeight != null
+                  ? {
+                    height: `calc(${card.cardHeight}px * var(--stage-scale))`,
+                    aspectRatio: "auto",
+                  }
+                  : {}),
+              };
+
               let cardStyle = {
+                ...customDimensionStyle,
                 transform: `translate(-50%, -50%) scale(${cardScale})`,
               };
 
@@ -526,11 +547,13 @@ export default function CanvasStage({
                 if (size && hasCustomCorners(corners)) {
                   const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
                   cardStyle = {
+                    ...customDimensionStyle,
                     transformOrigin: "0 0",
                     transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
                   };
                 } else {
                   cardStyle = {
+                    ...customDimensionStyle,
                     transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
                   };
                 }
@@ -624,7 +647,7 @@ export default function CanvasStage({
                   >
                     {isV2 ? (
                       <div className="song-card-square-wrap">
-                        <div className="song-card-square-img-box">
+                        <div className="song-card-square-img-box" style={squareImgBoxStyle}>
                           <img
                             className="song-card-square-cover"
                             src={card.coverUrl}

@@ -127,16 +127,16 @@ function warpCanvasByQuad(srcCanvas, quadCorners) {
   return { canvas: dstCanvas, drawOffsetX: -offsetX, drawOffsetY: -offsetY };
 }
 
-function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg) {
-  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12 * scale);
+function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, borderRadius) {
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, borderRadius);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
 
   const innerLeft = pad;
-  const innerTop = pad;
+  const innerTop = (cardH - coverSize) / 2;
 
   ctx.save();
-  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, 8 * scale);
+  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, Math.min(8 * scale, coverSize / 2));
   ctx.clip();
   if (coverImg) {
     ctx.drawImage(coverImg, innerLeft, innerTop, coverSize, coverSize);
@@ -163,7 +163,7 @@ function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, c
   ctx.restore();
 
   const textX = innerLeft + coverSize + gap;
-  const textMaxW = cardW - pad * 2 - coverSize - gap - 2 * scale;
+  const textMaxW = Math.max(0, cardW - pad * 2 - coverSize - gap - 2 * scale);
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
 
@@ -235,38 +235,40 @@ export async function renderExportPngBlob({
       coverImg = await loadImageCorsSafe(makeCoverFallback(card.title, "#8C1B16", "#4a0e0b"));
     }
 
+    const radiusPx = card.cardRadius ?? 12;
+
     if (isV2) {
       const cardScale = card.scaleSquare ?? 0.84;
       const s = scale * cardScale;
-      const boxSize = 108 * s;
+      const boxW = (card.cardWidth ?? 108) * s;
+      const boxH = (card.cardHeight ?? card.cardWidth ?? 108) * s;
+      const cardRadius = radiusPx * s;
       const titleGap = 6 * s;
       const titleSize = 11.5 * s;
       const artistSize = 9.5 * s;
-      const totalH = boxSize + titleGap + titleSize + 2 * s + artistSize;
+      const totalH = boxH + titleGap + titleSize + 2 * s + artistSize;
       const topY = -totalH / 2;
 
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Cover with shadow
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
       ctx.shadowBlur = 18 * (s / 2.5);
       ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxSize, 12 * s);
+      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, cardRadius);
       ctx.fillStyle = "#1c1818";
       ctx.fill();
       ctx.restore();
 
       ctx.save();
-      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxSize, 12 * s);
+      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, cardRadius);
       ctx.clip();
       if (coverImg) {
-        ctx.drawImage(coverImg, -boxSize / 2, topY, boxSize, boxSize);
+        ctx.drawImage(coverImg, -boxW / 2, topY, boxW, boxH);
       }
       ctx.restore();
 
-      // Title & artist centered below cover
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
@@ -275,14 +277,14 @@ export async function renderExportPngBlob({
 
       ctx.fillStyle = "#ffffff";
       ctx.font = `700 ${Math.max(10, Math.round(titleSize))}px Inter, Arial, sans-serif`;
-      ctx.fillText(truncateText(ctx, card.title, boxSize + 8 * s), 0, topY + boxSize + titleGap);
+      ctx.fillText(truncateText(ctx, card.title, boxW + 8 * s), 0, topY + boxH + titleGap);
 
       ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
       ctx.font = `500 ${Math.max(9, Math.round(artistSize))}px Inter, Arial, sans-serif`;
       ctx.fillText(
-        truncateText(ctx, card.artist, boxSize + 8 * s),
+        truncateText(ctx, card.artist, boxW + 8 * s),
         0,
-        topY + boxSize + titleGap + titleSize + 2 * s
+        topY + boxH + titleGap + titleSize + 2 * s
       );
 
       ctx.restore();
@@ -305,10 +307,14 @@ export async function renderExportPngBlob({
     const artistW = ctx.measureText(card.artist || "").width;
 
     const neededTextW = Math.min(maxTextW, Math.max(titleW, artistW));
-    const cardW = Math.ceil(
+    const autoCardW = Math.ceil(
       Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * s))
     );
-    const cardH = Math.ceil(pad * 2 + coverSize);
+    const autoCardH = Math.ceil(pad * 2 + coverSize);
+
+    const cardW = card.cardWidth != null ? Math.ceil(card.cardWidth * s) : autoCardW;
+    const cardH = card.cardHeight != null ? Math.ceil(card.cardHeight * s) : autoCardH;
+    const borderRadius = radiusPx * s;
 
     const tiltX = card.tiltX || 0;
     const tiltY = card.tiltY || 0;
@@ -320,7 +326,7 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
 
       const hw = cardW / 2;
       const hh = cardH / 2;
@@ -350,7 +356,7 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
 
       const hw = cardW / 2;
       const hh = cardH / 2;
@@ -375,7 +381,7 @@ export async function renderExportPngBlob({
       ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
       ctx.shadowBlur = 18 * (s / 2.5);
       ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 12 * s);
+      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, borderRadius);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
 
@@ -383,7 +389,7 @@ export async function renderExportPngBlob({
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.translate(-cardW / 2, -cardH / 2);
-      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
       ctx.restore();
     }
   }
