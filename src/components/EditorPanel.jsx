@@ -143,7 +143,7 @@ export default function EditorPanel({
 
       <section className="panel-card cards-panel">
         <div className="panel-head">
-          <h2>Kartu</h2>
+          <h2>Kartu Musik</h2>
           <button
             type="button"
             className="btn btn-danger-outline btn-xs"
@@ -156,7 +156,7 @@ export default function EditorPanel({
 
         {!selectedCard ? (
           <p className="muted-note">
-            Pilih kartu di kanvas untuk mengatur posisi, ukuran, lebar, panjang, rounded{isV2 ? "" : ", rotasi, dan perspektif"}.
+            tidak ada kartu yang dipilih{isV2 ? "" : ", rotasi, dan perspektif"}.
           </p>
         ) : (
           <div className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}>
