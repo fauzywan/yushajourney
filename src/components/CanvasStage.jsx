@@ -751,13 +751,13 @@ export default function CanvasStage({
         </div>
       </div>
 
-      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto, preset, dan unduh">
+      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto, present, dan unduh">
         <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
           Unggah Foto
         </button>
         <select
           className="btn btn-outline"
-          aria-label="Pilih preset kartu"
+          aria-label="Pilih present kartu"
           value=""
           onChange={(e) => {
             const val = e.target.value;
@@ -765,10 +765,10 @@ export default function CanvasStage({
           }}
         >
           <option value="" disabled>
-            Preset
+            Present
           </option>
-          <option value="9:16">Preset 1</option>
-          <option value="1:1">Preset 2</option>
+          <option value="9:16">Present 1 (9:16 recommended)</option>
+          <option value="1:1">Present 2 (1:1 recommended)</option>
         </select>
         <button
           type="button"
