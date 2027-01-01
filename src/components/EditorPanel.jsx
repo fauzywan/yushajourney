@@ -2,65 +2,51 @@ import { useRef } from "react";
 import { MAX_CARDS, clamp } from "../constants.js";
 import { makeCoverFallback } from "../utils/artwork.js";
 
-function getCardScale(card, cardFormat) {
-  const key = cardFormat === "square" ? "scaleSquare" : "scaleCard";
-  const val = card[key];
-  return typeof val === "number" ? val : 1;
-}
-
 export default function EditorPanel({
-  cardFormat = "card",
+  activePage,
   cards,
   selectedCardId,
+  isPerspectiveActive,
   hasCopiedFormat,
-  hasPhoto = false,
-  photoTransform = { x: 0, y: 0, scale: 1 },
   searchQuery,
   searchStatus,
   searchResults,
+  photoUrl,
+  photoTransform,
   onSearchQueryChange,
   onSearchSubmit,
   onClearSearch,
   onAddTrack,
   onSelectCard,
+  onTogglePerspective,
   onMoveCard,
   onSetRotation,
-  onSetScale,
-  onChangePhotoTransform,
-  onResetPhotoTransform,
+  onSetCardScale,
   onCopyFormat,
   onPasteFormat,
   onPasteMirrorFormat,
   onResetCardTransform,
   onDeleteCard,
   onClearAllCards,
+  onChangePhotoTransform,
+  onResetPhotoTransform,
 }) {
   const searchInputRef = useRef(null);
-  const allowPerspective = cardFormat !== "square";
-  const hasSelection = Boolean(selectedCardId);
+  const isV2 = activePage === "v2";
+  const selectedCard = cards.find((c) => c.id === selectedCardId) || null;
   const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
-
-  // Urutkan tampilan agar kartu yang sedang dipilih selalu di posisi paling atas
-  const orderedCards = selectedCardId
-    ? [...cards].sort((a, b) =>
-      a.id === selectedCardId ? -1 : b.id === selectedCardId ? 1 : 0
-    )
-    : cards;
+  const scalePct = selectedCard
+    ? Math.round((isV2 ? selectedCard.scaleSquare ?? 0.84 : selectedCard.scaleCard ?? 1) * 100)
+    : 100;
 
   return (
-    <aside className="editor-column" aria-label="Cari dan pilih lagu">
-      <section className="panel-card">
+    <aside className="editor-column" aria-label="Cari dan atur kartu lagu">
+      <section className="panel-card search-panel">
         <div className="panel-head">
           <h2>Pencarian</h2>
-          {hasSelection && (
-            <button
-              type="button"
-              className="btn btn-outline btn-xs"
-              onClick={() => onSelectCard(null)}
-            >
-              Batal Pilih
-            </button>
-          )}
+          <span className="muted-note">
+            {cards.length}/{MAX_CARDS}
+          </span>
         </div>
 
         <form
@@ -71,12 +57,12 @@ export default function EditorPanel({
             onSearchSubmit(searchQuery);
           }}
         >
-          <label className="sr-only" htmlFor="searchInput">
+          <label className="sr-only" htmlFor={`searchInput-${activePage}`}>
             Cari judul atau artis
           </label>
           <input
             ref={searchInputRef}
-            id="searchInput"
+            id={`searchInput-${activePage}`}
             type="search"
             className="input-field"
             placeholder="Cari judul atau artis..."
@@ -127,10 +113,10 @@ export default function EditorPanel({
                 <button
                   type="button"
                   className="btn btn-secondary btn-xs"
-                  disabled={!hasSelection && cards.length >= MAX_CARDS}
+                  disabled={!selectedCardId && cards.length >= MAX_CARDS}
                   onClick={() => onAddTrack(track)}
                 >
-                  {hasSelection ? "Ganti" : "Tambah"}
+                  {selectedCardId ? "Ganti" : "Tambah"}
                 </button>
               </li>
             ))}
@@ -138,7 +124,7 @@ export default function EditorPanel({
         )}
       </section>
 
-      <section className="panel-card">
+      <section className="panel-card cards-panel">
         <div className="panel-head">
           <h2>Kartu</h2>
           <button
@@ -151,200 +137,209 @@ export default function EditorPanel({
           </button>
         </div>
 
-        {orderedCards.length > 0 && (
-          <ul className="cards-list" aria-label="Daftar kartu di kanvas">
-            {orderedCards.map((card) => {
-              const isSelected = card.id === selectedCardId;
-              const scalePct = Math.round(getCardScale(card, cardFormat) * 100);
-              const posX = Math.round((card.x ?? 50) * 10) / 10;
-              const posY = Math.round((card.y ?? 50) * 10) / 10;
+        {!selectedCard ? (
+          <p className="muted-note">
+            Pilih kartu di kanvas untuk mengatur posisi, ukuran{isV2 ? "" : ", rotasi, dan perspektif"}.
+          </p>
+        ) : (
+          <div className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}>
+            <div className="card-editor-top">
+              <img
+                className="card-editor-cover"
+                src={selectedCard.coverUrl}
+                alt={selectedCard.title}
+                onError={(e) => {
+                  e.currentTarget.src = makeCoverFallback(selectedCard.title);
+                }}
+              />
+              <div className="card-editor-meta">
+                <p className="card-editor-title">{selectedCard.title}</p>
+                <p className="card-editor-artist">{selectedCard.artist}</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                aria-label="Tutup pengaturan kartu"
+                onClick={() => onSelectCard(null)}
+              >
+                ×
+              </button>
+            </div>
 
-              return (
-                <li
-                  key={card.id}
-                  className={`card-editor-item${isSelected ? " is-selected" : ""}`}
+            <div className="slider-group">
+              <div className="slider-row">
+                <span className="slider-label">Posisi X (%)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider posisi X ${selectedCard.title}`}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={selectedCard.x}
+                  onChange={(e) => onMoveCard(selectedCard.id, Number(e.target.value), selectedCard.y)}
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka posisi X ${selectedCard.title}`}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={selectedCard.x}
+                  onChange={(e) =>
+                    onMoveCard(
+                      selectedCard.id,
+                      clamp(Number(e.target.value) || 0, 0, 100),
+                      selectedCard.y
+                    )
+                  }
+                />
+              </div>
+
+              <div className="slider-row">
+                <span className="slider-label">Posisi Y (%)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider posisi Y ${selectedCard.title}`}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={selectedCard.y}
+                  onChange={(e) => onMoveCard(selectedCard.id, selectedCard.x, Number(e.target.value))}
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka posisi Y ${selectedCard.title}`}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={selectedCard.y}
+                  onChange={(e) =>
+                    onMoveCard(
+                      selectedCard.id,
+                      selectedCard.x,
+                      clamp(Number(e.target.value) || 0, 0, 100)
+                    )
+                  }
+                />
+              </div>
+
+              {!isV2 && (
+                <div className="slider-row">
+                  <span className="slider-label">Rotasi</span>
+                  <input
+                    type="range"
+                    className="range-slider"
+                    aria-label={`Slider rotasi ${selectedCard.title}`}
+                    min={-45}
+                    max={45}
+                    step={0.5}
+                    value={selectedCard.rotation || 0}
+                    onChange={(e) => onSetRotation(selectedCard.id, Number(e.target.value))}
+                  />
+                  <input
+                    type="number"
+                    className="input-field num-input"
+                    aria-label={`Angka rotasi ${selectedCard.title}`}
+                    min={-45}
+                    max={45}
+                    step={0.5}
+                    value={selectedCard.rotation || 0}
+                    onChange={(e) => onSetRotation(selectedCard.id, Number(e.target.value) || 0)}
+                  />
+                </div>
+              )}
+
+              <div className="slider-row">
+                <span className="slider-label">Ukuran (%)</span>
+                <input
+                  type="range"
+                  className="range-slider"
+                  aria-label={`Slider ukuran ${selectedCard.title}`}
+                  min={50}
+                  max={200}
+                  step={1}
+                  value={scalePct}
+                  onChange={(e) => onSetCardScale(selectedCard.id, Number(e.target.value) / 100)}
+                />
+                <input
+                  type="number"
+                  className="input-field num-input"
+                  aria-label={`Angka ukuran ${selectedCard.title}`}
+                  min={50}
+                  max={200}
+                  step={1}
+                  value={scalePct}
+                  onChange={(e) =>
+                    onSetCardScale(selectedCard.id, (Number(e.target.value) || 100) / 100)
+                  }
+                />
+              </div>
+            </div>
+
+            {!isV2 && (
+              <div className="perspective-control-box">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isPerspectiveActive ? "btn-perspective-active" : "btn-outline"}`}
+                  aria-pressed={isPerspectiveActive}
+                  onClick={() => onTogglePerspective(selectedCard.id)}
                 >
-                  <button
-                    type="button"
-                    className="card-editor-header"
-                    aria-expanded={isSelected}
-                    onClick={() => onSelectCard(isSelected ? null : card.id)}
-                  >
-                    <img
-                      className="card-editor-cover"
-                      src={card.coverUrl}
-                      alt={card.title}
-                      onError={(e) => {
-                        e.currentTarget.src = makeCoverFallback(card.title);
-                      }}
-                    />
-                    <div className="card-editor-meta">
-                      <p className="card-editor-title">{card.title}</p>
-                      <p className="card-editor-artist">{card.artist}</p>
-                    </div>
-                    <span className="muted-note" aria-hidden="true">
-                      {isSelected ? "▾" : "▸"}
-                    </span>
-                  </button>
+                  {isPerspectiveActive ? "Keluar Perspektif" : "Perspektif"}
+                </button>
+                <p className="muted-note perspective-hint">
+                  {isPerspectiveActive
+                    ? "Mode perspektif aktif. Geser tiap sudut bebas, atau klik di luar kanvas untuk keluar."
+                    : "Tekan dua kali pada kartu untuk mengatur perspektif."}
+                </p>
+              </div>
+            )}
 
-                  {isSelected && (
-                    <>
-                      <div className="slider-group">
-                        <div className="slider-row">
-                          <span className="slider-label">Posisi X (%)</span>
-                          <input
-                            type="range"
-                            className="range-slider"
-                            aria-label={`Slider posisi X ${card.title}`}
-                            min={0}
-                            max={100}
-                            step={0.5}
-                            value={posX}
-                            onChange={(e) => onMoveCard(card.id, Number(e.target.value), posY)}
-                          />
-                          <input
-                            type="number"
-                            className="input-field num-input"
-                            aria-label={`Angka posisi X ${card.title}`}
-                            min={0}
-                            max={100}
-                            step={0.5}
-                            value={posX}
-                            onChange={(e) => onMoveCard(card.id, Number(e.target.value) || 0, posY)}
-                          />
-                        </div>
-
-                        <div className="slider-row">
-                          <span className="slider-label">Posisi Y (%)</span>
-                          <input
-                            type="range"
-                            className="range-slider"
-                            aria-label={`Slider posisi Y ${card.title}`}
-                            min={0}
-                            max={100}
-                            step={0.5}
-                            value={posY}
-                            onChange={(e) => onMoveCard(card.id, posX, Number(e.target.value))}
-                          />
-                          <input
-                            type="number"
-                            className="input-field num-input"
-                            aria-label={`Angka posisi Y ${card.title}`}
-                            min={0}
-                            max={100}
-                            step={0.5}
-                            value={posY}
-                            onChange={(e) => onMoveCard(card.id, posX, Number(e.target.value) || 0)}
-                          />
-                        </div>
-
-                        {allowPerspective && (
-                          <div className="slider-row">
-                            <span className="slider-label">Rotasi</span>
-                            <input
-                              type="range"
-                              className="range-slider"
-                              aria-label={`Slider rotasi ${card.title}`}
-                              min={-45}
-                              max={45}
-                              step={0.5}
-                              value={card.rotation || 0}
-                              onChange={(e) => onSetRotation(card.id, Number(e.target.value))}
-                            />
-                            <input
-                              type="number"
-                              className="input-field num-input"
-                              aria-label={`Angka rotasi ${card.title}`}
-                              min={-45}
-                              max={45}
-                              step={0.5}
-                              value={card.rotation || 0}
-                              onChange={(e) => onSetRotation(card.id, Number(e.target.value) || 0)}
-                            />
-                          </div>
-                        )}
-
-                        <div className="slider-row">
-                          <span className="slider-label">Ukuran (%)</span>
-                          <input
-                            type="range"
-                            className="range-slider"
-                            aria-label={`Slider ukuran ${card.title}`}
-                            min={50}
-                            max={200}
-                            step={5}
-                            value={scalePct}
-                            onChange={(e) => onSetScale(card.id, Number(e.target.value) / 100)}
-                          />
-                          <input
-                            type="number"
-                            className="input-field num-input"
-                            aria-label={`Angka ukuran ${card.title}`}
-                            min={50}
-                            max={200}
-                            step={5}
-                            value={scalePct}
-                            onChange={(e) =>
-                              onSetScale(card.id, (Number(e.target.value) || 100) / 100)
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <div className="card-editor-actions">
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-xs"
-                          onClick={() => searchInputRef.current?.focus()}
-                        >
-                          Ganti
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs"
-                          onClick={() => onCopyFormat(card)}
-                        >
-                          Salin Format
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-xs"
-                          disabled={!hasCopiedFormat}
-                          onClick={() => onPasteFormat(card.id)}
-                        >
-                          Tempel Format
-                        </button>
-                        {allowPerspective && (
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-xs"
-                            disabled={!hasCopiedFormat}
-                            onClick={() => onPasteMirrorFormat(card.id)}
-                          >
-                            Tempel Mirror
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-xs"
-                          onClick={() => onResetCardTransform(card.id)}
-                        >
-                          Reset
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline btn-xs"
-                          onClick={() => onDeleteCard(card.id)}
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+            <div className="card-editor-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => onCopyFormat(selectedCard)}
+              >
+                Salin Format
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                disabled={!hasCopiedFormat}
+                onClick={() => onPasteFormat(selectedCard.id)}
+              >
+                Tempel Format
+              </button>
+              {!isV2 && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-xs"
+                  disabled={!hasCopiedFormat}
+                  onClick={() => onPasteMirrorFormat(selectedCard.id)}
+                >
+                  Tempel Mirror
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                onClick={() => onResetCardTransform(selectedCard.id)}
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-outline btn-xs"
+                onClick={() => onDeleteCard(selectedCard.id)}
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
         )}
       </section>
 
@@ -354,7 +349,7 @@ export default function EditorPanel({
           <button
             type="button"
             className="btn btn-outline btn-xs"
-            disabled={!hasPhoto}
+            disabled={!photoUrl}
             onClick={onResetPhotoTransform}
           >
             Reset Foto
@@ -363,17 +358,17 @@ export default function EditorPanel({
 
         <div className="slider-group">
           <div className="slider-row">
-            <label className="slider-label" htmlFor="photoScaleRange">
+            <label className="slider-label" htmlFor={`photoScaleRange-${activePage}`}>
               Ukuran Foto
             </label>
             <input
-              id="photoScaleRange"
+              id={`photoScaleRange-${activePage}`}
               type="range"
               className="range-slider"
               min={50}
               max={250}
               step={5}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -389,7 +384,7 @@ export default function EditorPanel({
               min={50}
               max={250}
               step={5}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -401,17 +396,17 @@ export default function EditorPanel({
           </div>
 
           <div className="slider-row">
-            <label className="slider-label" htmlFor="photoXRange">
+            <label className="slider-label" htmlFor={`photoXRange-${activePage}`}>
               Posisi X
             </label>
             <input
-              id="photoXRange"
+              id={`photoXRange-${activePage}`}
               type="range"
               className="range-slider"
               min={-50}
               max={50}
               step={1}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -427,7 +422,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -439,17 +434,17 @@ export default function EditorPanel({
           </div>
 
           <div className="slider-row">
-            <label className="slider-label" htmlFor="photoYRange">
+            <label className="slider-label" htmlFor={`photoYRange-${activePage}`}>
               Posisi Y
             </label>
             <input
-              id="photoYRange"
+              id={`photoYRange-${activePage}`}
               type="range"
               className="range-slider"
               min={-50}
               max={50}
               step={1}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -465,7 +460,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!hasPhoto}
+              disabled={!photoUrl}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({

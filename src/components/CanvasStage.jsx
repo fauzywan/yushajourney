@@ -1,68 +1,46 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { REF_STAGE_WIDTH, clamp, createDefaultCorners } from "../constants.js";
-import { SAMPLE_PHOTO_URL, makeCoverFallback } from "../utils/artwork.js";
+import { makeCoverFallback } from "../utils/artwork.js";
 import { cssMatrix3dFromCorners, hasCustomCorners } from "../utils/homography.js";
 
 const CORNER_KEYS = ["tl", "tr", "br", "bl"];
 
-function getCardScale(card, cardFormat) {
-  const key = cardFormat === "square" ? "scaleSquare" : "scaleCard";
-  const val = card[key];
-  return typeof val === "number" ? val : 1;
-}
-
 export default function CanvasStage({
-  editorPage,
-  cardFormat = "card",
+  activePage,
   ratio,
   photoUrl,
-  isBlankPage = false,
   photoTransform,
   cards,
   selectedCardId,
+  perspectiveCardId,
   newCardIds,
   exportingAction,
   onChangeRatio,
   onUploadPhoto,
-  onBlankPage,
-  onPreset1Bg,
+  onPreset1Cards,
+  onBlankCards,
   onChangePhotoTransform,
   onSelectCard,
+  onTogglePerspective,
+  onExitPerspective,
   onMoveCard,
   onMoveCorner,
-  onSetAllCorners,
   onSetRotation,
-  onSetScale,
+  onSetCardScale,
   onDeleteCard,
   onDownload,
 }) {
+  const isV2 = activePage === "v2";
   const stageRef = useRef(null);
   const fileInputRef = useRef(null);
   const dragRef = useRef(null);
   const cornerDragRef = useRef(null);
   const rotateDragRef = useRef(null);
   const photoDragRef = useRef(null);
-  const lastCornerTapRef = useRef({ key: null, time: 0 });
+  const lastCardTapRef = useRef({ id: null, time: 0 });
   const cardElRefs = useRef({});
   const [stageScale, setStageScale] = useState(1);
   const [cardSizes, setCardSizes] = useState({});
-  const [uniformLock, setUniformLock] = useState(false);
-
-  const isSquareFormat = cardFormat === "square";
-  const allowPerspective = !isSquareFormat;
-  const isPreset1Active = !isBlankPage && photoUrl === SAMPLE_PHOTO_URL;
-  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
-
-  useEffect(() => {
-    if (!uniformLock) return undefined;
-    const handleGlobalDown = (e) => {
-      if (!e.target?.closest?.(".corner-handle")) {
-        setUniformLock(false);
-      }
-    };
-    window.addEventListener("pointerdown", handleGlobalDown, true);
-    return () => window.removeEventListener("pointerdown", handleGlobalDown, true);
-  }, [uniformLock]);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -107,7 +85,7 @@ export default function CanvasStage({
     if (changed || Object.keys(cardSizes).length !== Object.keys(nextSizes).length) {
       setCardSizes(nextSizes);
     }
-  }, [cards, stageScale, editorPage, cardFormat]);
+  }, [cards, stageScale, activePage]);
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -124,6 +102,20 @@ export default function CanvasStage({
   const handleCardPointerDown = (e, card) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
+
+    const now = Date.now();
+    const isDoubleTap =
+      !isV2 &&
+      lastCardTapRef.current.id === card.id &&
+      now - lastCardTapRef.current.time < 320;
+
+    if (isDoubleTap) {
+      lastCardTapRef.current = { id: null, time: 0 };
+      onTogglePerspective(card.id);
+      return;
+    }
+
+    lastCardTapRef.current = { id: card.id, time: now };
     onSelectCard(card.id);
     dragRef.current = {
       cardId: card.id,
@@ -132,6 +124,7 @@ export default function CanvasStage({
       startY: e.clientY,
       origX: card.x,
       origY: card.y,
+      moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -139,6 +132,11 @@ export default function CanvasStage({
   const handleCardPointerMove = (e, card) => {
     const drag = dragRef.current;
     if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    if (dist > 6 && !drag.moved) {
+      drag.moved = true;
+      lastCardTapRef.current = { id: null, time: 0 };
+    }
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect || !rect.width || !rect.height) return;
     const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
@@ -160,47 +158,20 @@ export default function CanvasStage({
   const handleCornerPointerDown = (e, card, cornerKey) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
-    onSelectCard(card.id);
-
-    if (isSquareFormat) {
-      const stageRect = stageRef.current?.getBoundingClientRect();
-      const centerX = stageRect ? stageRect.left + (card.x / 100) * stageRect.width : e.clientX;
-      const centerY = stageRect ? stageRect.top + (card.y / 100) * stageRect.height : e.clientY;
-      const startDist = Math.max(12, Math.hypot(e.clientX - centerX, e.clientY - centerY));
-
-      cornerDragRef.current = {
-        mode: "uniform-scale",
-        cardId: card.id,
-        cornerKey,
-        pointerId: e.pointerId,
-        centerX,
-        centerY,
-        startDist,
-        origScale: getCardScale(card, cardFormat),
-      };
-      e.currentTarget.setPointerCapture(e.pointerId);
-      return;
-    }
-
-    const now = Date.now();
-    if (
-      lastCornerTapRef.current.key === cornerKey &&
-      now - lastCornerTapRef.current.time < 320
-    ) {
-      setUniformLock((prev) => !prev);
-      lastCornerTapRef.current = { key: null, time: 0 };
-    } else {
-      lastCornerTapRef.current = { key: cornerKey, time: now };
+    const isCardInPerspective = !isV2 && perspectiveCardId === card.id;
+    if (!isCardInPerspective) {
+      onSelectCard(card.id);
     }
 
     const currentCorners = card.corners || createDefaultCorners();
     cornerDragRef.current = {
-      mode: "perspective",
       cardId: card.id,
       cornerKey,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      isPerspective: isCardInPerspective,
+      origScale: isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1,
       origCorners: {
         tl: { ...currentCorners.tl },
         tr: { ...currentCorners.tr },
@@ -222,52 +193,50 @@ export default function CanvasStage({
       return;
     }
     e.stopPropagation();
+    const rawDx = (e.clientX - drag.startX) / stageScale;
+    const rawDy = (e.clientY - drag.startY) / stageScale;
 
-    if (drag.mode === "uniform-scale") {
-      const currentDist = Math.hypot(e.clientX - drag.centerX, e.clientY - drag.centerY);
-      const nextScale = clamp(drag.origScale * (currentDist / drag.startDist), 0.5, 2);
-      onSetScale(card.id, nextScale);
+    // Default (both v2 and v1 outside perspective mode): uniform proportional resize
+    if (!drag.isPerspective) {
+      const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
+      const signY = cornerKey === "br" || cornerKey === "bl" ? 1 : -1;
+      const delta = (signX * rawDx + signY * rawDy) / 140;
+      onSetCardScale(card.id, clamp(drag.origScale + delta, 0.5, 2));
       return;
     }
 
-    const cardScale = getCardScale(card, cardFormat);
-    const rawDx = (e.clientX - drag.startX) / (stageScale * cardScale);
-    const rawDy = (e.clientY - drag.startY) / (stageScale * cardScale);
-
+    // Perspective mode (v1 after double-click / button): drag each corner freely
+    const cardScale = card.scaleCard ?? 1;
     const rad = (-(card.rotation || 0) * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const dx = rawDx * cos - rawDy * sin;
-    const dy = rawDx * sin + rawDy * cos;
-
+    const dx = (rawDx * cos - rawDy * sin) / cardScale;
+    const dy = (rawDx * sin + rawDy * cos) / cardScale;
     const orig = drag.origCorners;
 
-    if ((e.shiftKey || uniformLock) && cardSizes[card.id]) {
-      const hw = Math.max(20, cardSizes[card.id].w / 2 / stageScale);
-      const hh = Math.max(12, cardSizes[card.id].h / 2 / stageScale);
-      const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
-      const signY = cornerKey === "br" || cornerKey === "bl" ? 1 : -1;
-      const deltaU = ((signX * dx) / hw + (signY * dy) / hh) / 2;
-      const duX = Math.round(hw * deltaU);
-      const duY = Math.round(hh * deltaU);
-      onSetAllCorners(card.id, {
-        tl: { x: clamp(orig.tl.x - duX, -90, 90), y: clamp(orig.tl.y - duY, -90, 90) },
-        tr: { x: clamp(orig.tr.x + duX, -90, 90), y: clamp(orig.tr.y - duY, -90, 90) },
-        br: { x: clamp(orig.br.x + duX, -90, 90), y: clamp(orig.br.y + duY, -90, 90) },
-        bl: { x: clamp(orig.bl.x - duX, -90, 90), y: clamp(orig.bl.y + duY, -90, 90) },
-      });
-    } else {
-      const nextX = clamp(Math.round(orig[cornerKey].x + dx), -90, 90);
-      const nextY = clamp(Math.round(orig[cornerKey].y + dy), -90, 90);
-      onMoveCorner(card.id, cornerKey, nextX, nextY);
+    const nextX = clamp(Math.round(orig[cornerKey].x + dx), -90, 90);
+    const nextY = clamp(Math.round(orig[cornerKey].y + dy), -90, 90);
+    onMoveCorner(card.id, cornerKey, nextX, nextY);
+  };
+
+  const handleCornerPointerUp = (e) => {
+    const drag = cornerDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch (_err) {
+      // ignore
     }
+    cornerDragRef.current = null;
   };
 
   const handleRotatePointerDown = (e, card) => {
-    if (isSquareFormat) return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (isV2 || (e.button !== 0 && e.pointerType === "mouse")) return;
     e.stopPropagation();
-    onSelectCard(card.id);
+    if (perspectiveCardId !== card.id) {
+      onSelectCard(card.id);
+    }
     rotateDragRef.current = {
       cardId: card.id,
       pointerId: e.pointerId,
@@ -279,7 +248,7 @@ export default function CanvasStage({
 
   const handleRotatePointerMove = (e, card) => {
     const drag = rotateDragRef.current;
-    if (isSquareFormat || !drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
+    if (isV2 || !drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
     const deltaDeg = (e.clientX - drag.startX) * 0.35;
     const nextRot = Math.round(clamp(drag.origRotation + deltaDeg, -45, 45) * 2) / 2;
@@ -298,22 +267,11 @@ export default function CanvasStage({
     rotateDragRef.current = null;
   };
 
-  const handleCornerPointerUp = (e) => {
-    const drag = cornerDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch (_err) {
-      // ignore
-    }
-    cornerDragRef.current = null;
-  };
-
   const handleStagePointerDown = (e) => {
     if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
+    onExitPerspective();
     onSelectCard(null);
-    if (!hasPhoto || (e.button !== 0 && e.pointerType === "mouse")) return;
+    if (!photoUrl || (e.button !== 0 && e.pointerType === "mouse")) return;
     photoDragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -350,13 +308,15 @@ export default function CanvasStage({
   };
 
   const is916 = ratio === "9:16";
+  const canClickStageToUpload = !photoUrl;
+  const isBlankCards = cards.length === 0;
 
   return (
     <section className="stage-column" aria-label="Pratinjau kanvas">
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png"
+        accept="image/jpeg,image/png,image/webp"
         hidden
         onChange={handleFileChange}
       />
@@ -385,14 +345,13 @@ export default function CanvasStage({
       <div className="stage-shell">
         <div
           ref={stageRef}
-          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${isBlankPage ? " is-blank-page" : hasPhoto ? " is-photo-draggable" : " is-uploadable"
+          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${canClickStageToUpload ? " is-uploadable" : " is-photo-draggable"
             }`}
           tabIndex={0}
           aria-label="Area kanvas foto dan kartu lagu"
           onClick={(e) => {
             if (
-              !hasPhoto &&
-              !isBlankPage &&
+              canClickStageToUpload &&
               (e.target === e.currentTarget ||
                 e.target.classList?.contains("cards-layer") ||
                 e.target.closest?.(".stage-empty"))
@@ -405,7 +364,7 @@ export default function CanvasStage({
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
         >
-          {hasPhoto && (
+          {photoUrl && (
             <img
               className="stage-photo"
               src={photoUrl}
@@ -416,7 +375,7 @@ export default function CanvasStage({
             />
           )}
 
-          {!hasPhoto && !isBlankPage && (
+          {!photoUrl && (
             <div className="stage-empty">
               <div className="empty-icon" aria-hidden="true">
                 +
@@ -428,14 +387,12 @@ export default function CanvasStage({
           <div className="cards-layer" aria-live="polite">
             {cards.map((card) => {
               const isSelected = card.id === selectedCardId;
-              const isNew = Boolean(newCardIds?.has(card.id));
-              const showCorners = isSelected || isNew;
+              const isPerspective = !isV2 && isSelected && perspectiveCardId === card.id;
+              const isNew = !isSelected && newCardIds.includes(card.id);
               const size = cardSizes[card.id];
-              const corners = isSquareFormat
-                ? createDefaultCorners()
-                : card.corners || createDefaultCorners();
-              const rotZ = isSquareFormat ? 0 : card.rotation || 0;
-              const cardScale = getCardScale(card, cardFormat);
+              const corners = isV2 ? createDefaultCorners() : card.corners || createDefaultCorners();
+              const rotZ = isV2 ? 0 : card.rotation || 0;
+              const cardScale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
               const radZ = (rotZ * Math.PI) / 180;
               const cosZ = Math.cos(radZ);
               const sinZ = Math.sin(radZ);
@@ -445,19 +402,36 @@ export default function CanvasStage({
               });
 
               let cardStyle = {
-                transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
+                transform: `translate(-50%, -50%) scale(${cardScale})`,
               };
 
-              if (allowPerspective && size && hasCustomCorners(corners)) {
-                const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
-                cardStyle = {
-                  transformOrigin: "0 0",
-                  transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
-                };
+              if (!isV2) {
+                if (size && hasCustomCorners(corners)) {
+                  const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
+                  cardStyle = {
+                    transformOrigin: "0 0",
+                    transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
+                  };
+                } else {
+                  cardStyle = {
+                    transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
+                  };
+                }
               }
+
+              const scaledHalfW = size ? (size.w * cardScale) / 2 : 0;
+              const scaledHalfH = size ? (size.h * cardScale) / 2 : 0;
 
               const handlePositions = size
                 ? (() => {
+                  if (isV2) {
+                    return {
+                      tl: { left: `${-scaledHalfW}px`, top: `${-scaledHalfH}px` },
+                      tr: { left: `${scaledHalfW}px`, top: `${-scaledHalfH}px` },
+                      br: { left: `${scaledHalfW}px`, top: `${scaledHalfH}px` },
+                      bl: { left: `${-scaledHalfW}px`, top: `${scaledHalfH}px` },
+                    };
+                  }
                   const tl = rotPt(
                     (-size.w / 2 + corners.tl.x * stageScale) * cardScale,
                     (-size.h / 2 + corners.tl.y * stageScale) * cardScale
@@ -485,37 +459,42 @@ export default function CanvasStage({
 
               let deleteBtnStyle = { left: "60px", top: "-26px" };
               let rotateBtnStyle = { left: "0px", top: "-42px" };
+              let exitPillStyle = { left: "0px", top: "48px" };
               if (size) {
-                if (allowPerspective) {
+                if (isV2) {
+                  deleteBtnStyle = {
+                    left: `${scaledHalfW}px`,
+                    top: `${-scaledHalfH - (isSelected ? 22 : 0)}px`,
+                  };
+                } else {
                   const tr = rotPt(
                     (size.w / 2 + corners.tr.x * stageScale) * cardScale,
                     (-size.h / 2 + corners.tr.y * stageScale) * cardScale
                   );
                   deleteBtnStyle = {
                     left: `${tr.x}px`,
-                    top: `${tr.y - (showCorners ? 22 : 0)}px`,
+                    top: `${tr.y - (isSelected ? 22 : 0)}px`,
                   };
                   const topMid = rotPt(
                     ((corners.tl.x + corners.tr.x) / 2) * stageScale * cardScale,
-                    (-size.h / 2 + ((corners.tl.y + corners.tr.y) / 2) * stageScale) * cardScale - 20
+                    (-size.h / 2 + ((corners.tl.y + corners.tr.y) / 2) * stageScale) * cardScale -
+                    20
                   );
                   rotateBtnStyle = { left: `${topMid.x}px`, top: `${topMid.y}px` };
-                } else {
-                  const tr = {
-                    x: (size.w / 2) * cardScale,
-                    y: (-size.h / 2) * cardScale,
-                  };
-                  deleteBtnStyle = {
-                    left: `${tr.x}px`,
-                    top: `${tr.y - (showCorners ? 22 : 0)}px`,
-                  };
+
+                  const bottomMid = rotPt(
+                    ((corners.bl.x + corners.br.x) / 2) * stageScale * cardScale,
+                    (size.h / 2 + ((corners.bl.y + corners.br.y) / 2) * stageScale) * cardScale +
+                    24
+                  );
+                  exitPillStyle = { left: `${bottomMid.x}px`, top: `${bottomMid.y}px` };
                 }
               }
 
               return (
                 <div
                   key={card.id}
-                  className={`song-card-anchor${showCorners ? " is-selected-anchor" : ""}`}
+                  className={`song-card-anchor${isSelected ? " is-selected-anchor" : ""}`}
                   style={{
                     left: `${card.x}%`,
                     top: `${card.y}%`,
@@ -525,8 +504,8 @@ export default function CanvasStage({
                     ref={(el) => {
                       cardElRefs.current[card.id] = el;
                     }}
-                    className={`song-card${isSquareFormat ? " song-card-square" : ""}${isSelected ? " is-selected" : ""
-                      }${isNew && !isSelected ? " is-new" : ""}`}
+                    className={`song-card${isV2 ? " is-square" : ""}${isSelected ? " is-selected" : ""
+                      }${isPerspective ? " is-perspective" : ""}${isNew ? " is-new" : ""}`}
                     style={cardStyle}
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => handleCardPointerDown(e, card)}
@@ -534,50 +513,62 @@ export default function CanvasStage({
                     onPointerUp={handleCardPointerUp}
                     onPointerCancel={handleCardPointerUp}
                   >
-                    <div className="song-card-main">
-                      <div className="song-card-cover-wrap">
-                        <img
-                          className="song-card-cover"
-                          src={card.coverUrl}
-                          alt={`Sampul ${card.title}`}
-                          crossOrigin="anonymous"
-                          draggable={false}
-                          onError={(e) => {
-                            e.currentTarget.src = makeCoverFallback(card.title);
-                          }}
-                        />
-                        {!isSquareFormat && (
+                    {isV2 ? (
+                      <img
+                        className="song-card-square-cover"
+                        src={card.coverUrl}
+                        alt={`Sampul ${card.title}`}
+                        crossOrigin="anonymous"
+                        draggable={false}
+                        onError={(e) => {
+                          e.currentTarget.src = makeCoverFallback(card.title);
+                        }}
+                      />
+                    ) : (
+                      <div className="song-card-main">
+                        <div className="song-card-cover-wrap">
+                          <img
+                            className="song-card-cover"
+                            src={card.coverUrl}
+                            alt={`Sampul ${card.title}`}
+                            crossOrigin="anonymous"
+                            draggable={false}
+                            onError={(e) => {
+                              e.currentTarget.src = makeCoverFallback(card.title);
+                            }}
+                          />
                           <span className="cover-eq-badge" aria-hidden="true">
                             <span />
                             <span />
                             <span />
                           </span>
-                        )}
+                        </div>
+                        <div className="song-card-meta">
+                          <p className="song-card-title">{card.title}</p>
+                          <p className="song-card-artist">{card.artist}</p>
+                        </div>
                       </div>
-
-                      <div className="song-card-meta">
-                        <p className="song-card-title">{card.title}</p>
-                        <p className="song-card-artist">{card.artist}</p>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    className="song-card-delete"
-                    style={deleteBtnStyle}
-                    title="Hapus kartu"
-                    aria-label={`Hapus ${card.title}`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteCard(card.id);
-                    }}
-                  >
-                    ×
-                  </button>
+                  {isSelected && (
+                    <button
+                      type="button"
+                      className="song-card-delete"
+                      style={deleteBtnStyle}
+                      title="Hapus kartu"
+                      aria-label={`Hapus ${card.title}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteCard(card.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
 
-                  {allowPerspective && isSelected && (
+                  {isSelected && !isV2 && (
                     <button
                       type="button"
                       className="rotate-handle"
@@ -594,28 +585,34 @@ export default function CanvasStage({
                     </button>
                   )}
 
-                  {showCorners &&
+                  {isPerspective && (
+                    <button
+                      type="button"
+                      className="perspective-exit-pill"
+                      style={exitPillStyle}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExitPerspective();
+                      }}
+                    >
+                      Keluar Perspektif
+                    </button>
+                  )}
+
+                  {(isSelected || isNew) &&
                     handlePositions &&
                     CORNER_KEYS.map((key) => (
                       <button
                         key={key}
                         type="button"
-                        className={`corner-handle${isNew && !isSelected
-                          ? " is-new"
-                          : isSquareFormat || uniformLock
-                            ? " is-uniform"
-                            : ""
+                        className={`corner-handle${isNew ? " is-new" : ""}${isPerspective ? " is-perspective" : ""
                           }`}
                         style={handlePositions[key]}
                         aria-label={
-                          isSquareFormat
-                            ? `Tarik untuk ubah ukuran ${card.title}`
-                            : `Tarik sudut ${key.toUpperCase()}`
-                        }
-                        title={
-                          isSquareFormat
-                            ? "Tarik untuk memperbesar/memperkecil semua sisi rata"
-                            : "Tarik untuk atur perspektif sudut"
+                          isPerspective
+                            ? `Tarik sudut perspektif ${key.toUpperCase()}`
+                            : `Ubah ukuran dari sudut ${key.toUpperCase()}`
                         }
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => handleCornerPointerDown(e, card, key)}
@@ -631,31 +628,28 @@ export default function CanvasStage({
         </div>
       </div>
 
-      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto dan unduh">
-        <button type="button" className="btn btn-outline btn-sm" onClick={openPhotoPicker}>
+      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto, preset, dan unduh">
+        <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
           Unggah Foto
         </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${isPreset1Active ? "btn-primary" : "btn-outline"}`}
-          onClick={onPreset1Bg}
-        >
+        <button type="button" className="btn btn-outline" onClick={onPreset1Cards}>
           Preset 1
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${isBlankPage ? "btn-primary" : "btn-outline"}`}
-          onClick={onBlankPage}
+          className={`btn btn-outline${isBlankCards ? " is-active-btn" : ""}`}
+          aria-pressed={isBlankCards}
+          onClick={onBlankCards}
         >
-          Blank Page
+          Blank
         </button>
         <button
           type="button"
-          className="btn btn-dark btn-sm btn-icon"
+          className="btn btn-dark btn-icon"
           disabled={Boolean(exportingAction)}
-          onClick={onDownload}
           aria-label="Unduh PNG"
           title="Unduh PNG"
+          onClick={onDownload}
         >
           <svg
             width="18"

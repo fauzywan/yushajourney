@@ -21,107 +21,94 @@ import {
 import { downloadBlob, renderExportPngBlob } from "./utils/exportPng.js";
 
 const DEFAULT_PHOTO_TRANSFORM = { x: 0, y: 0, scale: 1 };
-const STORAGE_PAGE_KEY = "storymatcha:activePage";
-const STORAGE_WORKSPACE_PREFIX = "storymatcha:workspace:";
+const STORAGE_ACTIVE_PAGE_KEY = "storymatcha:activePage";
+const STORAGE_WORKSPACE_KEYS = {
+  v1: "storymatcha:workspace:v1",
+  v2: "storymatcha:workspace:v2",
+};
 
-function getScaleKey(cardFormat) {
-  return cardFormat === "square" ? "scaleSquare" : "scaleCard";
+function loadActivePage() {
+  try {
+    const saved = localStorage.getItem(STORAGE_ACTIVE_PAGE_KEY);
+    return saved === "v2" ? "v2" : "v1";
+  } catch (_err) {
+    return "v1";
+  }
 }
 
-function getCardScale(card, cardFormat) {
-  const key = getScaleKey(cardFormat);
-  const val = card[key];
-  return typeof val === "number" ? val : 1;
-}
-
-function normalizeCardForFormat(card, cardFormat) {
-  if (cardFormat === "square") {
+function normalizeCardForFormat(card, page) {
+  const isV2 = page === "v2";
+  if (isV2) {
     return {
       ...card,
       rotation: 0,
       tiltX: 0,
       tiltY: 0,
       corners: createDefaultCorners(),
+      scaleSquare: clamp(Number(card.scaleSquare ?? 0.84) || 0.84, 0.5, 2),
+      scaleCard: clamp(Number(card.scaleCard ?? 1) || 1, 0.5, 2),
     };
   }
   return {
     ...card,
+    rotation: clamp(Number(card.rotation ?? 0) || 0, -45, 45),
+    tiltX: clamp(Number(card.tiltX ?? 0) || 0, -30, 30),
+    tiltY: clamp(Number(card.tiltY ?? 0) || 0, -30, 30),
     corners: card.corners || createDefaultCorners(),
+    scaleCard: clamp(Number(card.scaleCard ?? 1) || 1, 0.5, 2),
+    scaleSquare: clamp(Number(card.scaleSquare ?? 0.84) || 0.84, 0.5, 2),
   };
 }
 
-function loadActivePage() {
-  try {
-    const saved = window.localStorage.getItem(STORAGE_PAGE_KEY);
-    return saved === "v1" || saved === "v2" ? saved : "v1";
-  } catch (_err) {
-    return "v1";
-  }
+function createInitialWorkspace(page) {
+  const ratio = "9:16";
+  const cards = (page === "v2" ? createV2SampleCards(ratio) : createV1SampleCards(ratio)).map(
+    (c) => normalizeCardForFormat(c, page)
+  );
+  return {
+    ratio,
+    photoUrl: SAMPLE_PHOTO_URL,
+    photoTransform: DEFAULT_PHOTO_TRANSFORM,
+    cards,
+  };
 }
 
-function loadWorkspaceState(workspaceKey, cardFormat) {
+function loadWorkspace(page) {
+  const fallback = createInitialWorkspace(page);
   try {
-    const raw = window.localStorage.getItem(`${STORAGE_WORKSPACE_PREFIX}${workspaceKey}`);
-    if (!raw) return null;
+    const raw = localStorage.getItem(STORAGE_WORKSPACE_KEYS[page]);
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
     const ratio = parsed.ratio === "1:1" ? "1:1" : "9:16";
-    const defaultCards =
-      cardFormat === "square" ? createV2SampleCards(ratio) : createV1SampleCards(ratio);
-    const rawCards = Array.isArray(parsed.cards) ? parsed.cards : defaultCards;
+    const cards = Array.isArray(parsed.cards)
+      ? parsed.cards.map((c) => normalizeCardForFormat(c, page))
+      : fallback.cards;
     return {
       ratio,
-      photoUrl: typeof parsed.photoUrl === "string" ? parsed.photoUrl : SAMPLE_PHOTO_URL,
-      photoTransform:
-        parsed.photoTransform && typeof parsed.photoTransform === "object"
-          ? {
-            x: clamp(Number(parsed.photoTransform.x) || 0, -50, 50),
-            y: clamp(Number(parsed.photoTransform.y) || 0, -50, 50),
-            scale: clamp(Number(parsed.photoTransform.scale) || 1, 0.5, 2.5),
-          }
-          : DEFAULT_PHOTO_TRANSFORM,
-      cards: rawCards.map((c) => normalizeCardForFormat(c, cardFormat)),
-      isBlankPage: Boolean(parsed.isBlankPage),
+      photoUrl: typeof parsed.photoUrl === "string" ? parsed.photoUrl : fallback.photoUrl,
+      photoTransform: parsed.photoTransform || DEFAULT_PHOTO_TRANSFORM,
+      cards,
     };
   } catch (_err) {
-    return null;
+    return fallback;
   }
 }
 
-function saveWorkspaceState(workspaceKey, payload) {
-  const storageKey = `${STORAGE_WORKSPACE_PREFIX}${workspaceKey}`;
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(payload));
-  } catch (_err) {
-    try {
-      const { photoUrl: _omit, ...rest } = payload;
-      window.localStorage.setItem(storageKey, JSON.stringify(rest));
-    } catch (_err2) {
-      // Abaikan jika browser memblokir storage
-    }
-  }
-}
-
-function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
-  const isSquareFormat = cardFormat === "square";
+function WorkspaceView({ page, showToast }) {
+  const isV2 = page === "v2";
+  const editorPage = isV2 ? "corner" : "slider";
   const initialRef = useRef(null);
-  if (initialRef.current === null) {
-    initialRef.current = loadWorkspaceState(workspaceKey, cardFormat) || {
-      ratio: "9:16",
-      photoUrl: SAMPLE_PHOTO_URL,
-      photoTransform: DEFAULT_PHOTO_TRANSFORM,
-      cards: isSquareFormat ? createV2SampleCards("9:16") : createV1SampleCards("9:16"),
-      isBlankPage: false,
-    };
+  if (!initialRef.current) {
+    initialRef.current = loadWorkspace(page);
   }
 
   const [ratio, setRatio] = useState(initialRef.current.ratio);
   const [photoUrl, setPhotoUrl] = useState(initialRef.current.photoUrl);
-  const [isBlankPage, setIsBlankPage] = useState(initialRef.current.isBlankPage);
   const [photoTransform, setPhotoTransform] = useState(initialRef.current.photoTransform);
   const [cards, setCards] = useState(initialRef.current.cards);
   const [selectedCardId, setSelectedCardId] = useState(null);
-  const [newCardIds, setNewCardIds] = useState(() => new Set());
+  const [perspectiveCardId, setPerspectiveCardId] = useState(null);
+  const [newCardIds, setNewCardIds] = useState([]);
   const [copiedFormat, setCopiedFormat] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchStatus, setSearchStatus] = useState("");
@@ -132,14 +119,15 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
   const abortRef = useRef(null);
 
   useEffect(() => {
-    saveWorkspaceState(workspaceKey, {
-      ratio,
-      photoUrl,
-      isBlankPage,
-      photoTransform,
-      cards: cards.map((c) => normalizeCardForFormat(c, cardFormat)),
-    });
-  }, [workspaceKey, cardFormat, ratio, photoUrl, isBlankPage, photoTransform, cards]);
+    try {
+      localStorage.setItem(
+        STORAGE_WORKSPACE_KEYS[page],
+        JSON.stringify({ ratio, photoUrl, photoTransform, cards })
+      );
+    } catch (_err) {
+      // ignore quota errors
+    }
+  }, [page, ratio, photoUrl, photoTransform, cards]);
 
   useEffect(() => {
     return () => {
@@ -150,121 +138,188 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
 
   const handleSelectCard = useCallback((cardId) => {
     setSelectedCardId(cardId);
+    setPerspectiveCardId((prev) => (prev && prev === cardId ? prev : null));
     if (cardId) {
-      setNewCardIds((prev) => {
-        if (!prev.has(cardId)) return prev;
-        const next = new Set(prev);
-        next.delete(cardId);
-        return next;
-      });
+      setNewCardIds((prev) => (prev.includes(cardId) ? prev.filter((id) => id !== cardId) : prev));
     }
   }, []);
 
+  const handleTogglePerspective = useCallback(
+    (cardId) => {
+      if (isV2 || !cardId) return;
+      setSelectedCardId(cardId);
+      setNewCardIds((prev) => (prev.includes(cardId) ? prev.filter((id) => id !== cardId) : prev));
+      setPerspectiveCardId((prev) => (prev === cardId ? null : cardId));
+    },
+    [isV2]
+  );
+
+  const handleExitPerspective = useCallback(() => {
+    setPerspectiveCardId(null);
+  }, []);
+
+  // Global click-outside deselect & exit perspective mode
   useEffect(() => {
-    if (!isActive || !selectedCardId) return undefined;
-
-    const handleGlobalPointerDown = (e) => {
+    const handleGlobalDown = (e) => {
+      if (!selectedCardId && !perspectiveCardId) return;
       const target = e.target;
-      if (!target || typeof target.closest !== "function") return;
-      const insideInteractive = target.closest(
-        [
-          ".song-card-anchor",
-          ".corner-handle",
-          ".rotate-handle",
-          ".song-card-delete",
-          ".editor-column",
-          ".app-header",
-          ".stage-toolbar",
-          ".export-bar",
-          ".photo-transform-card",
-          ".toast",
-          ".app-footer",
-        ].join(",")
-      );
-      if (!insideInteractive) {
-        setSelectedCardId(null);
+      if (
+        target?.closest?.(
+          ".song-card-anchor, .editor-column, .stage-toolbar, .export-bar, .app-header, .toast"
+        )
+      ) {
+        return;
       }
+      setPerspectiveCardId(null);
+      setSelectedCardId(null);
     };
+    document.addEventListener("pointerdown", handleGlobalDown);
+    return () => document.removeEventListener("pointerdown", handleGlobalDown);
+  }, [selectedCardId, perspectiveCardId]);
 
-    window.addEventListener("pointerdown", handleGlobalPointerDown);
-    return () => window.removeEventListener("pointerdown", handleGlobalPointerDown);
-  }, [isActive, selectedCardId]);
+  const handleCopyFormat = useCallback(
+    (card) => {
+      if (!card) return;
+      const corners = card.corners || createDefaultCorners();
+      setCopiedFormat({
+        rotation: isV2 ? 0 : card.rotation || 0,
+        tiltX: isV2 ? 0 : card.tiltX || 0,
+        tiltY: isV2 ? 0 : card.tiltY || 0,
+        scaleCard: card.scaleCard ?? 1,
+        scaleSquare: card.scaleSquare ?? 0.84,
+        corners: isV2
+          ? createDefaultCorners()
+          : {
+            tl: { ...corners.tl },
+            tr: { ...corners.tr },
+            br: { ...corners.br },
+            bl: { ...corners.bl },
+          },
+      });
+      showToast(`Format dari "${card.title}" disalin.`);
+    },
+    [isV2, showToast]
+  );
 
-  const handleChangeRatio = (nextRatio) => {
-    if (nextRatio === ratio) return;
-    const keyRatio = nextRatio === "1:1" ? "1:1" : "9:16";
-    setRatio(keyRatio);
-
-    if (isSquareFormat) {
-      const preset = V2_PRESET_LAYOUTS[keyRatio];
+  const handlePasteFormat = useCallback(
+    (cardId) => {
+      if (!copiedFormat || !cardId) return;
       setCards((prev) =>
-        prev.map((card, index) => {
-          const slot = preset[index];
-          if (!slot) return normalizeCardForFormat(card, cardFormat);
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          if (isV2) {
+            return normalizeCardForFormat(
+              {
+                ...c,
+                scaleSquare: copiedFormat.scaleSquare ?? c.scaleSquare ?? 0.84,
+              },
+              page
+            );
+          }
           return normalizeCardForFormat(
             {
-              ...card,
-              x: slot.x,
-              y: slot.y,
-              scaleSquare: slot.scaleSquare,
+              ...c,
+              rotation: copiedFormat.rotation,
+              tiltX: copiedFormat.tiltX,
+              tiltY: copiedFormat.tiltY,
+              scaleCard: copiedFormat.scaleCard ?? c.scaleCard ?? 1,
+              corners: {
+                tl: { ...copiedFormat.corners.tl },
+                tr: { ...copiedFormat.corners.tr },
+                br: { ...copiedFormat.corners.br },
+                bl: { ...copiedFormat.corners.bl },
+              },
             },
-            cardFormat
+            page
           );
         })
       );
-    } else {
-      const preset = V1_PRESET_LAYOUTS[keyRatio];
+      showToast("Format diterapkan.");
+    },
+    [copiedFormat, isV2, page, showToast]
+  );
+
+  // Scoped Ctrl/Cmd+C and Ctrl/Cmd+V shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.shiftKey || e.altKey) return;
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      if (window.getSelection?.()?.toString()) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "c" && selectedCardId) {
+        const target = cards.find((c) => c.id === selectedCardId);
+        if (target) {
+          e.preventDefault();
+          handleCopyFormat(target);
+        }
+      } else if (key === "v" && selectedCardId && copiedFormat) {
+        e.preventDefault();
+        handlePasteFormat(selectedCardId);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
+
+  const handleChangeRatio = (nextRatio) => {
+    if (nextRatio === ratio) return;
+    setRatio(nextRatio);
+    const presetMap = isV2 ? V2_PRESET_LAYOUTS[nextRatio] : V1_PRESET_LAYOUTS[nextRatio];
+    if (presetMap) {
       setCards((prev) =>
-        prev.map((card, index) => {
-          const slot = preset[index];
-          if (!slot) return card;
-          return {
-            ...card,
-            x: slot.x,
-            y: slot.y,
-            rotation: slot.rotation,
-            tiltX: 0,
-            tiltY: 0,
-            scaleCard: slot.scaleCard,
-            corners: {
-              tl: { ...slot.corners.tl },
-              tr: { ...slot.corners.tr },
-              bl: { ...slot.corners.bl },
-              br: { ...slot.corners.br },
-            },
-          };
+        prev.map((card) => {
+          const layout = presetMap[card.id];
+          if (!layout) return card;
+          return normalizeCardForFormat({ ...card, ...layout }, page);
         })
       );
     }
+    showToast(`Rasio diubah ke ${nextRatio}.`);
+  };
+
+  const handlePreset1Cards = () => {
+    const defaults = (isV2 ? createV2SampleCards(ratio) : createV1SampleCards(ratio)).map((c) =>
+      normalizeCardForFormat(c, page)
+    );
+    setCards(defaults);
+    setSelectedCardId(null);
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
+    showToast("Preset 1 diterapkan.");
+  };
+
+  const handleBlankCards = () => {
+    if (cards.length === 0) return;
+    setCards([]);
+    setSelectedCardId(null);
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
+    showToast("Semua kartu lagu dikosongkan.");
   };
 
   const handleUploadPhoto = (file) => {
-    if (!/^image\/(jpeg|png)$/i.test(file.type)) {
-      showToast("Gunakan file foto berformat JPG atau PNG.");
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      showToast("Gunakan file foto berformat JPG, PNG, atau WEBP.");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       setPhotoUrl(String(reader.result));
-      setIsBlankPage(false);
       setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
       showToast("Foto latar berhasil dipasang.");
     };
     reader.readAsDataURL(file);
-  };
-
-  const handleBlankPage = () => {
-    setPhotoUrl("");
-    setIsBlankPage(true);
-    setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
-    showToast("Latar diubah ke Blank Page.");
-  };
-
-  const handlePreset1Bg = () => {
-    setPhotoUrl(SAMPLE_PHOTO_URL);
-    setIsBlankPage(false);
-    setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
-    showToast("Latar diubah ke Preset 1.");
   };
 
   const performSearch = useCallback(async (rawQuery) => {
@@ -273,7 +328,6 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
       abortRef.current.abort();
       abortRef.current = null;
     }
-
     if (!query) {
       setSearchResults([]);
       setSearchStatus("");
@@ -337,15 +391,12 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
       setCards((prev) =>
         prev.map((c) =>
           c.id === selectedCardId
-            ? normalizeCardForFormat(
-              {
-                ...c,
-                title: track.trackName || "Tanpa judul",
-                artist: track.artistName || "Artis tidak diketahui",
-                coverUrl: coverHiRes,
-              },
-              cardFormat
-            )
+            ? {
+              ...c,
+              title: track.trackName || "Tanpa judul",
+              artist: track.artistName || "Artis tidak diketahui",
+              coverUrl: coverHiRes,
+            }
             : c
         )
       );
@@ -368,42 +419,32 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
         story: "",
         x: pos.x,
         y: pos.y,
-        rotation: isSquareFormat ? 0 : pos.rotation,
-        tiltX: isSquareFormat ? 0 : pos.tiltX,
-        tiltY: isSquareFormat ? 0 : pos.tiltY,
+        rotation: 0,
+        tiltX: 0,
+        tiltY: 0,
         scaleCard: 1,
-        scaleSquare: 1,
-        corners: isSquareFormat ? createDefaultCorners() : pos.corners,
+        scaleSquare: 0.84,
+        corners: createDefaultCorners(),
       },
-      cardFormat
+      page
     );
 
     setCards((prev) => [...prev, newCard]);
-    setNewCardIds((prev) => {
-      const next = new Set(prev);
-      next.add(newCard.id);
-      return next;
-    });
+    setNewCardIds((prev) => [...prev, newCard.id]);
     showToast(`Ditambahkan: ${newCard.title}`);
   };
 
   const handleMoveCard = useCallback((cardId, x, y) => {
     setCards((prev) =>
       prev.map((c) =>
-        c.id === cardId
-          ? {
-            ...c,
-            x: clamp(Math.round(x * 10) / 10, 0, 100),
-            y: clamp(Math.round(y * 10) / 10, 0, 100),
-          }
-          : c
+        c.id === cardId ? { ...c, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 } : c
       )
     );
   }, []);
 
   const handleMoveCorner = useCallback(
     (cardId, cornerKey, dx, dy) => {
-      if (isSquareFormat) return;
+      if (isV2) return;
       setCards((prev) =>
         prev.map((c) => {
           if (c.id !== cardId) return c;
@@ -418,162 +459,61 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
         })
       );
     },
-    [isSquareFormat]
-  );
-
-  const handleSetAllCorners = useCallback(
-    (cardId, nextCorners) => {
-      if (isSquareFormat) return;
-      setCards((prev) =>
-        prev.map((c) => (c.id === cardId ? { ...c, corners: nextCorners } : c))
-      );
-    },
-    [isSquareFormat]
+    [isV2]
   );
 
   const handleSetRotation = useCallback(
     (cardId, rotation) => {
-      if (isSquareFormat) return;
+      if (isV2) return;
       setCards((prev) =>
         prev.map((c) => (c.id === cardId ? { ...c, rotation: clamp(rotation, -45, 45) } : c))
       );
     },
-    [isSquareFormat]
+    [isV2]
   );
 
-  const handleSetScale = useCallback(
-    (cardId, scale) => {
-      const key = getScaleKey(cardFormat);
+  const handleSetCardScale = useCallback(
+    (cardId, nextScale) => {
+      const clamped = Math.round(clamp(nextScale, 0.5, 2) * 100) / 100;
       setCards((prev) =>
-        prev.map((c) =>
-          c.id === cardId
-            ? { ...c, [key]: Math.round(clamp(scale, 0.5, 2) * 100) / 100 }
-            : c
-        )
+        prev.map((c) => {
+          if (c.id !== cardId) return c;
+          return isV2 ? { ...c, scaleSquare: clamped } : { ...c, scaleCard: clamped };
+        })
       );
     },
-    [cardFormat]
-  );
-
-  const handleCopyFormat = useCallback(
-    (card) => {
-      const corners = isSquareFormat
-        ? createDefaultCorners()
-        : card.corners || createDefaultCorners();
-      setCopiedFormat({
-        rotation: isSquareFormat ? 0 : card.rotation || 0,
-        tiltX: isSquareFormat ? 0 : card.tiltX || 0,
-        tiltY: isSquareFormat ? 0 : card.tiltY || 0,
-        scale: getCardScale(card, cardFormat),
-        corners: {
-          tl: { ...corners.tl },
-          tr: { ...corners.tr },
-          br: { ...corners.br },
-          bl: { ...corners.bl },
-        },
-      });
-      showToast(`Format dari "${card.title}" disalin.`);
-    },
-    [cardFormat, isSquareFormat, showToast]
-  );
-
-  const handlePasteFormat = useCallback(
-    (cardId) => {
-      if (!copiedFormat) return;
-      const key = getScaleKey(cardFormat);
-      setCards((prev) =>
-        prev.map((c) =>
-          c.id === cardId
-            ? normalizeCardForFormat(
-              {
-                ...c,
-                rotation: isSquareFormat ? 0 : copiedFormat.rotation,
-                tiltX: isSquareFormat ? 0 : copiedFormat.tiltX,
-                tiltY: isSquareFormat ? 0 : copiedFormat.tiltY,
-                [key]: copiedFormat.scale ?? 1,
-                corners: isSquareFormat
-                  ? createDefaultCorners()
-                  : {
-                    tl: { ...copiedFormat.corners.tl },
-                    tr: { ...copiedFormat.corners.tr },
-                    br: { ...copiedFormat.corners.br },
-                    bl: { ...copiedFormat.corners.bl },
-                  },
-              },
-              cardFormat
-            )
-            : c
-        )
-      );
-      showToast(isSquareFormat ? "Ukuran berhasil diterapkan." : "Format perspektif diterapkan.");
-    },
-    [cardFormat, isSquareFormat, copiedFormat, showToast]
+    [isV2]
   );
 
   const handlePasteMirrorFormat = (cardId) => {
-    if (isSquareFormat || !copiedFormat) return;
+    if (!copiedFormat || isV2) return;
     const cf = copiedFormat;
-    const key = getScaleKey(cardFormat);
     setCards((prev) =>
       prev.map((c) =>
         c.id === cardId
-          ? {
-            ...c,
-            rotation: -cf.rotation,
-            tiltX: cf.tiltX,
-            tiltY: -cf.tiltY,
-            [key]: cf.scale ?? 1,
-            corners: {
-              tl: { x: -cf.corners.tr.x, y: cf.corners.tr.y },
-              tr: { x: -cf.corners.tl.x, y: cf.corners.tl.y },
-              br: { x: -cf.corners.bl.x, y: cf.corners.bl.y },
-              bl: { x: -cf.corners.br.x, y: cf.corners.br.y },
+          ? normalizeCardForFormat(
+            {
+              ...c,
+              rotation: -cf.rotation,
+              tiltX: cf.tiltX,
+              tiltY: -cf.tiltY,
+              scaleCard: cf.scaleCard ?? c.scaleCard ?? 1,
+              corners: {
+                tl: { x: -cf.corners.tr.x, y: cf.corners.tr.y },
+                tr: { x: -cf.corners.tl.x, y: cf.corners.tl.y },
+                br: { x: -cf.corners.bl.x, y: cf.corners.bl.y },
+                bl: { x: -cf.corners.br.x, y: cf.corners.br.y },
+              },
             },
-          }
+            page
+          )
           : c
       )
     );
     showToast("Format perspektif mirror diterapkan.");
   };
 
-  useEffect(() => {
-    if (!isActive) return undefined;
-
-    const handleKeyDown = (e) => {
-      const target = e.target;
-      const isTyping =
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
-      if (isTyping) return;
-
-      const sel = window.getSelection?.();
-      if (sel && sel.toString().length > 0) return;
-
-      const isMod = e.ctrlKey || e.metaKey;
-      if (!isMod) return;
-
-      const key = e.key.toLowerCase();
-      if (key === "c" && selectedCardId) {
-        const card = cards.find((c) => c.id === selectedCardId);
-        if (card) {
-          e.preventDefault();
-          handleCopyFormat(card);
-        }
-      } else if (key === "v" && selectedCardId && copiedFormat) {
-        e.preventDefault();
-        handlePasteFormat(selectedCardId);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, selectedCardId, cards, copiedFormat, handleCopyFormat, handlePasteFormat]);
-
   const handleResetCardTransform = (cardId) => {
-    const key = getScaleKey(cardFormat);
     setCards((prev) =>
       prev.map((c) =>
         c.id === cardId
@@ -582,7 +522,8 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
             rotation: 0,
             tiltX: 0,
             tiltY: 0,
-            [key]: 1,
+            scaleCard: 1,
+            scaleSquare: 0.84,
             corners: createDefaultCorners(),
           }
           : c
@@ -592,17 +533,10 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
 
   const handleDeleteCard = (cardId) => {
     const target = cards.find((c) => c.id === cardId);
-    const nextCards = cards.filter((c) => c.id !== cardId);
-    setCards(nextCards);
-    if (selectedCardId === cardId) {
-      setSelectedCardId(null);
-    }
-    setNewCardIds((prev) => {
-      if (!prev.has(cardId)) return prev;
-      const next = new Set(prev);
-      next.delete(cardId);
-      return next;
-    });
+    setCards((prev) => prev.filter((c) => c.id !== cardId));
+    setNewCardIds((prev) => prev.filter((id) => id !== cardId));
+    if (selectedCardId === cardId) setSelectedCardId(null);
+    if (perspectiveCardId === cardId) setPerspectiveCardId(null);
     if (target) showToast(`Kartu "${target.title}" dihapus.`);
   };
 
@@ -611,24 +545,23 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
     if (!window.confirm("Hapus semua kartu dari kanvas?")) return;
     setCards([]);
     setSelectedCardId(null);
-    setNewCardIds(new Set());
+    setPerspectiveCardId(null);
+    setNewCardIds([]);
     showToast("Semua kartu dihapus.");
   };
 
   const handleDownload = async () => {
     setExportingAction("download");
     try {
-      const normalizedCards = cards.map((c) => normalizeCardForFormat(c, cardFormat));
       const blob = await renderExportPngBlob({
         ratio,
-        photoUrl: isBlankPage ? "" : photoUrl,
+        photoUrl,
         photoTransform,
-        cards: normalizedCards,
-        editorPage: "corner",
-        cardFormat,
+        cards,
+        editorPage,
       });
       const suffix = ratio === "9:16" ? "9x16" : "1x1";
-      downloadBlob(blob, `storymatcha-${workspaceKey}-${suffix}.png`);
+      downloadBlob(blob, `storymatcha-${page}-${suffix}.png`);
       showToast("PNG berhasil diunduh.");
     } catch (_err) {
       showToast("Gagal mengekspor PNG. Coba hapus atau ganti sampul yang bermasalah.");
@@ -637,62 +570,62 @@ function WorkspaceView({ workspaceKey, cardFormat, isActive, showToast }) {
     }
   };
 
-  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
-
   return (
-    <main className="workspace" style={isActive ? undefined : { display: "none" }}>
+    <main className="workspace">
       <CanvasStage
-        editorPage="corner"
-        cardFormat={cardFormat}
+        activePage={page}
         ratio={ratio}
         photoUrl={photoUrl}
-        isBlankPage={isBlankPage}
         photoTransform={photoTransform}
         cards={cards}
         selectedCardId={selectedCardId}
+        perspectiveCardId={perspectiveCardId}
         newCardIds={newCardIds}
         exportingAction={exportingAction}
         onChangeRatio={handleChangeRatio}
         onUploadPhoto={handleUploadPhoto}
-        onBlankPage={handleBlankPage}
-        onPreset1Bg={handlePreset1Bg}
+        onPreset1Cards={handlePreset1Cards}
+        onBlankCards={handleBlankCards}
         onChangePhotoTransform={setPhotoTransform}
         onSelectCard={handleSelectCard}
+        onTogglePerspective={handleTogglePerspective}
+        onExitPerspective={handleExitPerspective}
         onMoveCard={handleMoveCard}
         onMoveCorner={handleMoveCorner}
-        onSetAllCorners={handleSetAllCorners}
         onSetRotation={handleSetRotation}
-        onSetScale={handleSetScale}
+        onSetCardScale={handleSetCardScale}
         onDeleteCard={handleDeleteCard}
         onDownload={handleDownload}
       />
 
       <EditorPanel
-        cardFormat={cardFormat}
+        activePage={page}
         cards={cards}
         selectedCardId={selectedCardId}
+        isPerspectiveActive={Boolean(selectedCardId && perspectiveCardId === selectedCardId)}
         hasCopiedFormat={Boolean(copiedFormat)}
-        hasPhoto={hasPhoto}
-        photoTransform={photoTransform}
         searchQuery={searchQuery}
         searchStatus={searchStatus}
         searchResults={searchResults}
+        photoUrl={photoUrl}
+        photoTransform={photoTransform}
         onSearchQueryChange={handleSearchQueryChange}
         onSearchSubmit={handleSearchSubmit}
         onClearSearch={handleClearSearch}
         onAddTrack={handleAddOrReplaceTrack}
         onSelectCard={handleSelectCard}
+        onTogglePerspective={handleTogglePerspective}
         onMoveCard={handleMoveCard}
         onSetRotation={handleSetRotation}
-        onSetScale={handleSetScale}
-        onChangePhotoTransform={setPhotoTransform}
-        onResetPhotoTransform={() => setPhotoTransform(DEFAULT_PHOTO_TRANSFORM)}
+        onSetCardScale={handleSetCardScale}
         onCopyFormat={handleCopyFormat}
         onPasteFormat={handlePasteFormat}
         onPasteMirrorFormat={handlePasteMirrorFormat}
         onResetCardTransform={handleResetCardTransform}
         onDeleteCard={handleDeleteCard}
         onClearAllCards={handleClearAllCards}
+        onChangePhotoTransform={setPhotoTransform}
+        onResetPhotoTransform={() => setPhotoTransform(DEFAULT_PHOTO_TRANSFORM)}
       />
     </main>
   );
@@ -703,14 +636,6 @@ export default function App() {
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_PAGE_KEY, activePage);
-    } catch (_err) {
-      // Abaikan jika storage tidak tersedia
-    }
-  }, [activePage]);
-
   const showToast = useCallback((message) => {
     setToast(message);
     clearTimeout(toastTimerRef.current);
@@ -718,52 +643,38 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_PAGE_KEY, activePage);
+    } catch (_err) {
+      // ignore
+    }
+  }, [activePage]);
+
+  useEffect(() => {
     return () => clearTimeout(toastTimerRef.current);
   }, []);
 
   return (
-    <>
+    <div className="app-shell">
       <Header activePage={activePage} onSwitchPage={setActivePage} />
 
-      <WorkspaceView
-        workspaceKey="v1"
-        cardFormat="card"
-        isActive={activePage === "v1"}
-        showToast={showToast}
-      />
-
-      <WorkspaceView
-        workspaceKey="v2"
-        cardFormat="square"
-        isActive={activePage === "v2"}
-        showToast={showToast}
-      />
+      <div hidden={activePage !== "v1"}>
+        <WorkspaceView page="v1" showToast={showToast} />
+      </div>
+      <div hidden={activePage !== "v2"}>
+        <WorkspaceView page="v2" showToast={showToast} />
+      </div>
 
       <footer className="app-footer">
-        <a
-          href="https://yushamedia.netlify.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="footer-link"
-        >
+        <a href="https://yushamedia.netlify.app" target="_blank" rel="noreferrer">
           YushaMedia
         </a>
-        <span className="footer-sep" aria-hidden="true">·</span>
-        <a
-          href="https://yushagram.netlify.app/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="footer-link"
-        >
+        <span aria-hidden="true">·</span>
+        <a href="https://yushagram.netlify.app/" target="_blank" rel="noreferrer">
           YushaGram
         </a>
-        <span className="footer-sep" aria-hidden="true">·</span>
-        <a
-          href="https://saweria.co/refisiku"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="footer-link footer-support"
-        >
+        <span aria-hidden="true">·</span>
+        <a href="https://saweria.co/refisiku" target="_blank" rel="noreferrer">
           Support · saweria.co/refisiku
         </a>
       </footer>
@@ -773,6 +684,6 @@ export default function App() {
           {toast}
         </div>
       )}
-    </>
+    </div>
   );
 }
