@@ -1,0 +1,22 @@
+[
+  {
+    "id": "week-1",
+    "title": "3 lagu yang mewakili kamu minggu ini",
+    "description": "Pilih 3 lagu yang paling pas menggambarkan suasana hatimu minggu ini dan tulis cerita singkat di bawah tiap kartu."
+  },
+  {
+    "id": "week-2",
+    "title": "Soundtrack perjalanan sore",
+    "description": "Lagu-lagu yang selalu menemani jalan pulang, naik kereta, atau nongkrong santai menjelang malam."
+  },
+  {
+    "id": "week-3",
+    "title": "Lagu nostalgia masa sekolah",
+    "description": "Kumpulkan lagu lama yang langsung membawa balik kenangan seru bareng teman."
+  },
+  {
+    "id": "week-4",
+    "title": "Playlist fokus & minum matcha",
+    "description": "Lagu tenang atau upbeat ringan yang cocok diputar saat belajar, kerja, atau me-time."
+  }
+]
