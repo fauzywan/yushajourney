@@ -54,19 +54,27 @@ body {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: #ffffff;
-  border-bottom: 1px solid var(--border);
+  background: var(--primary);
+  border-bottom: 0;
 }
 
 .header-inner {
-  max-width: 1200px;
+  width: 100%;
   margin: 0 auto;
-  padding: 10px 16px;
+  padding: 10px 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 8px 12px;
+}
+
+.brand-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
 }
 
 /* Segmented controls */
@@ -103,6 +111,25 @@ body {
 .seg-btn.is-active {
   background: var(--primary);
   color: #ffffff;
+}
+
+.header-toggle {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.header-toggle .seg-btn {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.header-toggle .seg-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.header-toggle .seg-btn.is-active {
+  background: #ffffff;
+  color: var(--primary);
 }
 
 /* Buttons */
@@ -198,13 +225,13 @@ body {
   outline-offset: 2px;
 }
 
-/* Main workspace layout */
+/* Main workspace layout: sidebar flush left */
 .workspace {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 18px 16px 32px;
+  width: 100%;
+  margin: 0;
+  padding: 18px 20px 32px 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  grid-template-columns: 380px minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
@@ -322,7 +349,7 @@ body {
   z-index: 5;
 }
 
-/* Song Card (Instagram Music Sticker style) */
+/* Song Card v1 (persegi panjang putih) */
 .song-card-anchor {
   position: absolute;
   width: 0;
@@ -349,6 +376,57 @@ body {
   border: 2px solid transparent;
   transform-origin: center center;
   touch-action: none;
+}
+
+/* Song Card v2 (persegi tanpa kotak putih) */
+.song-card.song-card-square {
+  width: calc(96px * var(--stage-scale));
+  min-width: 0;
+  max-width: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  border-radius: calc(10px * var(--stage-scale));
+  text-align: center;
+}
+
+.song-card.song-card-square .song-card-main {
+  flex-direction: column;
+  align-items: center;
+  gap: calc(5px * var(--stage-scale));
+}
+
+.song-card.song-card-square .song-card-cover-wrap {
+  width: calc(88px * var(--stage-scale));
+  height: calc(88px * var(--stage-scale));
+}
+
+.song-card.song-card-square .song-card-cover {
+  border-radius: calc(10px * var(--stage-scale));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.song-card.song-card-square .song-card-meta {
+  width: 100%;
+  padding-right: 0;
+}
+
+.song-card.song-card-square .song-card-title {
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.78);
+}
+
+.song-card.song-card-square .song-card-artist {
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.78);
+}
+
+.song-card.song-card-square .song-card-story {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: calc(3px * var(--stage-scale));
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
 .corner-handle {
@@ -411,6 +489,11 @@ body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
 }
 
+.song-card.song-card-square.is-selected {
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
 .song-card-main {
   display: flex;
   align-items: center;
@@ -451,21 +534,21 @@ body {
   pointer-events: none;
 }
 
-.cover-eq-badge > span {
+.cover-eq-badge>span {
   width: calc(1.6px * var(--stage-scale));
   background: #ffffff;
   border-radius: 1px;
 }
 
-.cover-eq-badge > span:nth-child(1) {
+.cover-eq-badge>span:nth-child(1) {
   height: calc(4.5px * var(--stage-scale));
 }
 
-.cover-eq-badge > span:nth-child(2) {
+.cover-eq-badge>span:nth-child(2) {
   height: calc(7.5px * var(--stage-scale));
 }
 
-.cover-eq-badge > span:nth-child(3) {
+.cover-eq-badge>span:nth-child(3) {
   height: calc(5.5px * var(--stage-scale));
 }
 
@@ -557,12 +640,14 @@ body {
   gap: 8px;
 }
 
-/* Editor column */
+/* Editor column (sidebar left) */
 .editor-column {
+  order: -1;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  padding-left: 14px;
 }
 
 .panel-card {
@@ -704,6 +789,20 @@ body {
   background: #ffffff;
 }
 
+.card-editor-header {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+}
+
 .card-editor-top {
   display: flex;
   align-items: center;
@@ -814,6 +913,33 @@ body {
   gap: 4px;
 }
 
+/* Footer */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 16px 28px;
+  font-size: 12px;
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+
+.footer-link {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.footer-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.footer-sep {
+  opacity: 0.5;
+}
+
 /* Toast notification */
 .toast {
   position: fixed;
@@ -832,12 +958,17 @@ body {
   text-align: center;
 }
 
-/* Responsive: Tablet & Mobile (no buttons hidden!) */
+/* Responsive: Tablet & Mobile */
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;
     gap: 18px;
     padding: 14px 12px 28px;
+  }
+
+  .editor-column {
+    order: 0;
+    padding-left: 0;
   }
 
   .stage-column {
@@ -856,18 +987,10 @@ body {
 @media (max-width: 520px) {
   .header-inner {
     padding: 10px 12px;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .header-inner .segmented {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
   }
 
   .seg-btn {
-    padding: 7px 8px;
+    padding: 7px 10px;
     font-size: 12px;
   }
 
@@ -908,4 +1031,44 @@ body {
     padding: 5px 8px;
     font-size: 11.5px;
   }
+}
+
+/* Kanvas blank page */
+.canvas-stage.is-blank-page {
+  background: #ffffff;
+  cursor: default;
+}
+
+/* Kartu baru ditambahkan (titik sudut hitam) */
+.song-card.is-new {
+  border-color: #111827;
+}
+
+.corner-handle.is-new {
+  background: #111827;
+  border-color: #ffffff;
+}
+
+.corner-handle.is-new:active {
+  background: #000000;
+}
+
+/* Export bar: Unggah Foto | Blank Page | SVG Download */
+.export-bar.export-bar-compact {
+  grid-template-columns: 1fr 1fr auto;
+}
+
+.btn-icon {
+  min-width: 44px;
+  padding: 9px 12px;
+}
+
+/* Toolbar rasio 9:16 / 1:1 tepat di tengah atas kanvas */
+.stage-toolbar.stage-toolbar-center {
+  justify-content: center;
+}
+
+/* Export bar: Unggah Foto | Preset 1 | Blank Page | SVG Download */
+.export-bar.export-bar-bg {
+  grid-template-columns: 1fr auto auto auto;
 }

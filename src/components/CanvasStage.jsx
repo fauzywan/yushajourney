@@ -1,22 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { REF_STAGE_WIDTH, clamp, createDefaultCorners } from "../constants.js";
-import { makeCoverFallback } from "../utils/artwork.js";
-import { cssMatrix3dFromCorners, hasCustomCorners, project3DPoint } from "../utils/homography.js";
+import { SAMPLE_PHOTO_URL, makeCoverFallback } from "../utils/artwork.js";
+import { cssMatrix3dFromCorners, hasCustomCorners } from "../utils/homography.js";
 
 const CORNER_KEYS = ["tl", "tr", "br", "bl"];
 
+function getCardScale(card, cardFormat) {
+  const key = cardFormat === "square" ? "scaleSquare" : "scaleCard";
+  const val = card[key];
+  return typeof val === "number" ? val : 1;
+}
+
 export default function CanvasStage({
   editorPage,
+  cardFormat = "card",
   ratio,
   photoUrl,
+  isBlankPage = false,
   photoTransform,
   cards,
   selectedCardId,
+  newCardIds,
   exportingAction,
   onChangeRatio,
-  onShuffle,
   onUploadPhoto,
-  onRemovePhoto,
+  onBlankPage,
+  onPreset1Bg,
   onChangePhotoTransform,
   onResetPhotoTransform,
   onSelectCard,
@@ -24,8 +33,8 @@ export default function CanvasStage({
   onMoveCorner,
   onSetAllCorners,
   onSetRotation,
+  onSetScale,
   onDeleteCard,
-  onShare,
   onDownload,
 }) {
   const stageRef = useRef(null);
@@ -40,7 +49,10 @@ export default function CanvasStage({
   const [cardSizes, setCardSizes] = useState({});
   const [uniformLock, setUniformLock] = useState(false);
 
-  // Cancel red uniform-scale mode when tapping/clicking anywhere outside corner handles
+  const isSquareFormat = cardFormat === "square";
+  const allowPerspective = !isSquareFormat;
+  const isPreset1Active = !isBlankPage && photoUrl === SAMPLE_PHOTO_URL;
+
   useEffect(() => {
     if (!uniformLock) return undefined;
     const handleGlobalDown = (e) => {
@@ -95,7 +107,7 @@ export default function CanvasStage({
     if (changed || Object.keys(cardSizes).length !== Object.keys(nextSizes).length) {
       setCardSizes(nextSizes);
     }
-  }, [cards, stageScale, editorPage]);
+  }, [cards, stageScale, editorPage, cardFormat]);
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -131,7 +143,7 @@ export default function CanvasStage({
     if (!rect || !rect.width || !rect.height) return;
     const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
     const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
-    onMoveCard(card.id, clamp(drag.origX + dxPct, 12, 88), clamp(drag.origY + dyPct, 10, 88));
+    onMoveCard(card.id, clamp(drag.origX + dxPct, 0, 100), clamp(drag.origY + dyPct, 0, 100));
   };
 
   const handleCardPointerUp = (e) => {
@@ -150,6 +162,26 @@ export default function CanvasStage({
     e.stopPropagation();
     onSelectCard(card.id);
 
+    if (isSquareFormat) {
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const centerX = stageRect ? stageRect.left + (card.x / 100) * stageRect.width : e.clientX;
+      const centerY = stageRect ? stageRect.top + (card.y / 100) * stageRect.height : e.clientY;
+      const startDist = Math.max(12, Math.hypot(e.clientX - centerX, e.clientY - centerY));
+
+      cornerDragRef.current = {
+        mode: "uniform-scale",
+        cardId: card.id,
+        cornerKey,
+        pointerId: e.pointerId,
+        centerX,
+        centerY,
+        startDist,
+        origScale: getCardScale(card, cardFormat),
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
     const now = Date.now();
     if (
       lastCornerTapRef.current.key === cornerKey &&
@@ -163,6 +195,7 @@ export default function CanvasStage({
 
     const currentCorners = card.corners || createDefaultCorners();
     cornerDragRef.current = {
+      mode: "perspective",
       cardId: card.id,
       cornerKey,
       pointerId: e.pointerId,
@@ -189,10 +222,18 @@ export default function CanvasStage({
       return;
     }
     e.stopPropagation();
-    const rawDx = (e.clientX - drag.startX) / stageScale;
-    const rawDy = (e.clientY - drag.startY) / stageScale;
 
-    // Un-rotate screen delta into local card space when rotated
+    if (drag.mode === "uniform-scale") {
+      const currentDist = Math.hypot(e.clientX - drag.centerX, e.clientY - drag.centerY);
+      const nextScale = clamp(drag.origScale * (currentDist / drag.startDist), 0.5, 2);
+      onSetScale(card.id, nextScale);
+      return;
+    }
+
+    const cardScale = getCardScale(card, cardFormat);
+    const rawDx = (e.clientX - drag.startX) / (stageScale * cardScale);
+    const rawDy = (e.clientY - drag.startY) / (stageScale * cardScale);
+
     const rad = (-(card.rotation || 0) * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
@@ -202,7 +243,6 @@ export default function CanvasStage({
     const orig = drag.origCorners;
 
     if ((e.shiftKey || uniformLock) && cardSizes[card.id]) {
-      // Relative scaling: preserve existing corner differences and add/subtract uniform delta
       const hw = Math.max(20, cardSizes[card.id].w / 2 / stageScale);
       const hh = Math.max(12, cardSizes[card.id].h / 2 / stageScale);
       const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
@@ -224,6 +264,7 @@ export default function CanvasStage({
   };
 
   const handleRotatePointerDown = (e, card) => {
+    if (isSquareFormat) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
     onSelectCard(card.id);
@@ -238,7 +279,7 @@ export default function CanvasStage({
 
   const handleRotatePointerMove = (e, card) => {
     const drag = rotateDragRef.current;
-    if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
+    if (isSquareFormat || !drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
     const deltaDeg = (e.clientX - drag.startX) * 0.35;
     const nextRot = Math.round(clamp(drag.origRotation + deltaDeg, -45, 45) * 2) / 2;
@@ -269,11 +310,10 @@ export default function CanvasStage({
     cornerDragRef.current = null;
   };
 
-  // Dragging background photo directly on the canvas
   const handleStagePointerDown = (e) => {
     if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
     onSelectCard(null);
-    if (!photoUrl || (e.button !== 0 && e.pointerType === "mouse")) return;
+    if (!photoUrl || isBlankPage || (e.button !== 0 && e.pointerType === "mouse")) return;
     photoDragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -310,7 +350,7 @@ export default function CanvasStage({
   };
 
   const is916 = ratio === "9:16";
-  const canClickStageToUpload = !photoUrl;
+  const hasPhoto = Boolean(photoUrl) && !isBlankPage;
   const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
 
   return (
@@ -323,7 +363,7 @@ export default function CanvasStage({
         onChange={handleFileChange}
       />
 
-      <div className="stage-toolbar">
+      <div className="stage-toolbar stage-toolbar-center">
         <div className="segmented ratio-group" role="group" aria-label="Pilih rasio kanvas">
           <button
             type="button"
@@ -331,7 +371,7 @@ export default function CanvasStage({
             aria-pressed={is916}
             onClick={() => onChangeRatio("9:16")}
           >
-            9:16 Story
+            9:16
           </button>
           <button
             type="button"
@@ -339,31 +379,22 @@ export default function CanvasStage({
             aria-pressed={!is916}
             onClick={() => onChangeRatio("1:1")}
           >
-            1:1 Persegi
+            1:1
           </button>
         </div>
-
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={cards.length === 0}
-          onClick={onShuffle}
-        >
-          Acak Posisi
-        </button>
       </div>
 
       <div className="stage-shell">
         <div
           ref={stageRef}
-          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${
-            canClickStageToUpload ? " is-uploadable" : " is-photo-draggable"
-          }`}
+          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${isBlankPage ? " is-blank-page" : hasPhoto ? " is-photo-draggable" : " is-uploadable"
+            }`}
           tabIndex={0}
           aria-label="Area kanvas foto dan kartu lagu"
           onClick={(e) => {
             if (
-              canClickStageToUpload &&
+              !hasPhoto &&
+              !isBlankPage &&
               (e.target === e.currentTarget ||
                 e.target.classList?.contains("cards-layer") ||
                 e.target.closest?.(".stage-empty"))
@@ -376,7 +407,7 @@ export default function CanvasStage({
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
         >
-          {photoUrl && (
+          {hasPhoto && (
             <img
               className="stage-photo"
               src={photoUrl}
@@ -387,7 +418,7 @@ export default function CanvasStage({
             />
           )}
 
-          {!photoUrl && (
+          {!hasPhoto && !isBlankPage && (
             <div className="stage-empty">
               <div className="empty-icon" aria-hidden="true">
                 +
@@ -399,10 +430,14 @@ export default function CanvasStage({
           <div className="cards-layer" aria-live="polite">
             {cards.map((card) => {
               const isSelected = card.id === selectedCardId;
+              const isNew = Boolean(newCardIds?.has(card.id));
+              const showCorners = isSelected || isNew;
               const size = cardSizes[card.id];
-              const corners = card.corners || createDefaultCorners();
-              const isCornerMode = editorPage === "corner";
-              const rotZ = card.rotation || 0;
+              const corners = isSquareFormat
+                ? createDefaultCorners()
+                : card.corners || createDefaultCorners();
+              const rotZ = isSquareFormat ? 0 : card.rotation || 0;
+              const cardScale = getCardScale(card, cardFormat);
               const radZ = (rotZ * Math.PI) / 180;
               const cosZ = Math.cos(radZ);
               const sinZ = Math.sin(radZ);
@@ -412,80 +447,69 @@ export default function CanvasStage({
               });
 
               let cardStyle = {
-                transform: `translate(-50%, -50%) perspective(calc(600px * var(--stage-scale))) rotateX(${
-                  card.tiltX || 0
-                }deg) rotateY(${card.tiltY || 0}deg) rotateZ(${rotZ}deg)`,
+                transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
               };
 
-              if (isCornerMode && size && hasCustomCorners(corners)) {
+              if (allowPerspective && size && hasCustomCorners(corners)) {
                 const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
                 cardStyle = {
                   transformOrigin: "0 0",
-                  transform: `rotate(${rotZ}deg) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
-                };
-              } else if (isCornerMode) {
-                cardStyle = {
-                  transform: `translate(-50%, -50%) rotate(${rotZ}deg)`,
+                  transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
                 };
               }
 
               const handlePositions = size
                 ? (() => {
-                    const tl = rotPt(-size.w / 2 + corners.tl.x * stageScale, -size.h / 2 + corners.tl.y * stageScale);
-                    const tr = rotPt(size.w / 2 + corners.tr.x * stageScale, -size.h / 2 + corners.tr.y * stageScale);
-                    const br = rotPt(size.w / 2 + corners.br.x * stageScale, size.h / 2 + corners.br.y * stageScale);
-                    const bl = rotPt(-size.w / 2 + corners.bl.x * stageScale, size.h / 2 + corners.bl.y * stageScale);
-                    return {
-                      tl: { left: `${tl.x}px`, top: `${tl.y}px` },
-                      tr: { left: `${tr.x}px`, top: `${tr.y}px` },
-                      br: { left: `${br.x}px`, top: `${br.y}px` },
-                      bl: { left: `${bl.x}px`, top: `${bl.y}px` },
-                    };
-                  })()
+                  const tl = rotPt(
+                    (-size.w / 2 + corners.tl.x * stageScale) * cardScale,
+                    (-size.h / 2 + corners.tl.y * stageScale) * cardScale
+                  );
+                  const tr = rotPt(
+                    (size.w / 2 + corners.tr.x * stageScale) * cardScale,
+                    (-size.h / 2 + corners.tr.y * stageScale) * cardScale
+                  );
+                  const br = rotPt(
+                    (size.w / 2 + corners.br.x * stageScale) * cardScale,
+                    (size.h / 2 + corners.br.y * stageScale) * cardScale
+                  );
+                  const bl = rotPt(
+                    (-size.w / 2 + corners.bl.x * stageScale) * cardScale,
+                    (size.h / 2 + corners.bl.y * stageScale) * cardScale
+                  );
+                  return {
+                    tl: { left: `${tl.x}px`, top: `${tl.y}px` },
+                    tr: { left: `${tr.x}px`, top: `${tr.y}px` },
+                    br: { left: `${br.x}px`, top: `${br.y}px` },
+                    bl: { left: `${bl.x}px`, top: `${bl.y}px` },
+                  };
+                })()
                 : null;
 
-              // Position upright delete button ("×") & top-center rotate handle ("↻") outside card transform
               let deleteBtnStyle = { left: "60px", top: "-26px" };
               let rotateBtnStyle = { left: "0px", top: "-42px" };
               if (size) {
-                if (isCornerMode) {
+                if (allowPerspective) {
                   const tr = rotPt(
-                    size.w / 2 + corners.tr.x * stageScale,
-                    -size.h / 2 + corners.tr.y * stageScale
+                    (size.w / 2 + corners.tr.x * stageScale) * cardScale,
+                    (-size.h / 2 + corners.tr.y * stageScale) * cardScale
                   );
                   deleteBtnStyle = {
                     left: `${tr.x}px`,
-                    top: `${tr.y - (isSelected ? 22 : 0)}px`,
+                    top: `${tr.y - (showCorners ? 22 : 0)}px`,
                   };
                   const topMid = rotPt(
-                    ((corners.tl.x + corners.tr.x) / 2) * stageScale,
-                    -size.h / 2 + ((corners.tl.y + corners.tr.y) / 2) * stageScale - 20
+                    ((corners.tl.x + corners.tr.x) / 2) * stageScale * cardScale,
+                    (-size.h / 2 + ((corners.tl.y + corners.tr.y) / 2) * stageScale) * cardScale - 20
                   );
                   rotateBtnStyle = { left: `${topMid.x}px`, top: `${topMid.y}px` };
                 } else {
-                  const pt = project3DPoint(
-                    size.w / 2,
-                    -size.h / 2,
-                    card.tiltX || 0,
-                    card.tiltY || 0,
-                    rotZ,
-                    600 * stageScale
-                  );
-                  deleteBtnStyle = {
-                    left: `${pt.x}px`,
-                    top: `${pt.y}px`,
+                  const tr = {
+                    x: (size.w / 2) * cardScale,
+                    y: (-size.h / 2) * cardScale,
                   };
-                  const topPt = project3DPoint(
-                    0,
-                    -size.h / 2,
-                    card.tiltX || 0,
-                    card.tiltY || 0,
-                    rotZ,
-                    600 * stageScale
-                  );
-                  rotateBtnStyle = {
-                    left: `${topPt.x + sinZ * 20}px`,
-                    top: `${topPt.y - cosZ * 20}px`,
+                  deleteBtnStyle = {
+                    left: `${tr.x}px`,
+                    top: `${tr.y - (showCorners ? 22 : 0)}px`,
                   };
                 }
               }
@@ -493,7 +517,7 @@ export default function CanvasStage({
               return (
                 <div
                   key={card.id}
-                  className={`song-card-anchor${isSelected ? " is-selected-anchor" : ""}`}
+                  className={`song-card-anchor${showCorners ? " is-selected-anchor" : ""}`}
                   style={{
                     left: `${card.x}%`,
                     top: `${card.y}%`,
@@ -503,7 +527,8 @@ export default function CanvasStage({
                     ref={(el) => {
                       cardElRefs.current[card.id] = el;
                     }}
-                    className={`song-card${isSelected ? " is-selected" : ""}`}
+                    className={`song-card${isSquareFormat ? " song-card-square" : ""}${isSelected ? " is-selected" : ""
+                      }${isNew && !isSelected ? " is-new" : ""}`}
                     style={cardStyle}
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => handleCardPointerDown(e, card)}
@@ -523,11 +548,13 @@ export default function CanvasStage({
                             e.currentTarget.src = makeCoverFallback(card.title);
                           }}
                         />
-                        <span className="cover-eq-badge" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
+                        {!isSquareFormat && (
+                          <span className="cover-eq-badge" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </span>
+                        )}
                       </div>
 
                       <div className="song-card-meta">
@@ -535,8 +562,6 @@ export default function CanvasStage({
                         <p className="song-card-artist">{card.artist}</p>
                       </div>
                     </div>
-
-                    {card.story?.trim() && <p className="song-card-story">{card.story.trim()}</p>}
                   </div>
 
                   <button
@@ -554,7 +579,7 @@ export default function CanvasStage({
                     ×
                   </button>
 
-                  {isSelected && (
+                  {allowPerspective && isSelected && (
                     <button
                       type="button"
                       className="rotate-handle"
@@ -571,16 +596,29 @@ export default function CanvasStage({
                     </button>
                   )}
 
-                  {isCornerMode &&
-                    isSelected &&
+                  {showCorners &&
                     handlePositions &&
                     CORNER_KEYS.map((key) => (
                       <button
                         key={key}
                         type="button"
-                        className={`corner-handle${uniformLock ? " is-uniform" : ""}`}
+                        className={`corner-handle${isNew && !isSelected
+                            ? " is-new"
+                            : isSquareFormat || uniformLock
+                              ? " is-uniform"
+                              : ""
+                          }`}
                         style={handlePositions[key]}
-                        aria-label={`Tarik sudut ${key.toUpperCase()}`}
+                        aria-label={
+                          isSquareFormat
+                            ? `Tarik untuk ubah ukuran ${card.title}`
+                            : `Tarik sudut ${key.toUpperCase()}`
+                        }
+                        title={
+                          isSquareFormat
+                            ? "Tarik untuk memperbesar/memperkecil semua sisi rata"
+                            : "Tarik untuk atur perspektif sudut"
+                        }
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => handleCornerPointerDown(e, card, key)}
                         onPointerMove={(e) => handleCornerPointerMove(e, card, key)}
@@ -595,33 +633,47 @@ export default function CanvasStage({
         </div>
       </div>
 
-      <div className="export-bar" role="group" aria-label="Aksi foto, bagikan, dan unduh">
-        <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
+      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto dan unduh">
+        <button type="button" className="btn btn-outline btn-sm" onClick={openPhotoPicker}>
           Unggah Foto
         </button>
         <button
           type="button"
-          className="btn btn-outline"
-          disabled={!photoUrl}
-          onClick={onRemovePhoto}
+          className={`btn btn-sm ${isPreset1Active ? "btn-primary" : "btn-outline"}`}
+          onClick={onPreset1Bg}
         >
-          Hapus Foto
+          Preset 1
         </button>
         <button
           type="button"
-          className="btn btn-primary"
-          disabled={Boolean(exportingAction)}
-          onClick={onShare}
+          className={`btn btn-sm ${isBlankPage ? "btn-primary" : "btn-outline"}`}
+          onClick={onBlankPage}
         >
-          {exportingAction === "share" ? "Menyiapkan..." : "Bagikan Story"}
+          Blank Page
         </button>
         <button
           type="button"
-          className="btn btn-dark"
+          className="btn btn-dark btn-sm btn-icon"
           disabled={Boolean(exportingAction)}
           onClick={onDownload}
+          aria-label="Unduh PNG"
+          title="Unduh PNG"
         >
-          {exportingAction === "download" ? "Membuat PNG..." : "Unduh PNG"}
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
         </button>
       </div>
 
@@ -631,7 +683,7 @@ export default function CanvasStage({
           <button
             type="button"
             className="btn btn-outline btn-xs"
-            disabled={!photoUrl}
+            disabled={!hasPhoto}
             onClick={onResetPhotoTransform}
           >
             Reset Foto
@@ -650,7 +702,7 @@ export default function CanvasStage({
               min={50}
               max={250}
               step={5}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -666,7 +718,7 @@ export default function CanvasStage({
               min={50}
               max={250}
               step={5}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -688,7 +740,7 @@ export default function CanvasStage({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -704,7 +756,7 @@ export default function CanvasStage({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -726,7 +778,7 @@ export default function CanvasStage({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -742,7 +794,7 @@ export default function CanvasStage({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!hasPhoto}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({

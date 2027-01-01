@@ -1,15 +1,17 @@
-export default function Header({ editorPage, onSwitchEditorPage }) {
-  const isV1 = editorPage === "slider";
+export default function Header({ activePage, onSwitchPage }) {
+  const isV1 = activePage === "v1";
 
   return (
     <header className="app-header">
       <div className="header-inner">
-        <div className="segmented" role="group" aria-label="Pilih versi editor">
+        <span className="brand-title">storymatcha</span>
+
+        <div className="segmented header-toggle" role="group" aria-label="Pilih versi halaman">
           <button
             type="button"
             className={`seg-btn${isV1 ? " is-active" : ""}`}
             aria-pressed={isV1}
-            onClick={() => onSwitchEditorPage("slider")}
+            onClick={() => onSwitchPage("v1")}
           >
             v1
           </button>
@@ -17,7 +19,7 @@ export default function Header({ editorPage, onSwitchEditorPage }) {
             type="button"
             className={`seg-btn${!isV1 ? " is-active" : ""}`}
             aria-pressed={!isV1}
-            onClick={() => onSwitchEditorPage("corner")}
+            onClick={() => onSwitchPage("v2")}
           >
             v2
           </button>
