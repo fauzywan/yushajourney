@@ -147,6 +147,12 @@ export default function CanvasStage({
 
     lastCardTapRef.current = { id: card.id, time: now };
 
+    // Lock card dragging while perspective mode is active on this card
+    if (isCardInPerspective) {
+      dragRef.current = null;
+      return;
+    }
+
     onSelectCard(card.id);
     dragRef.current = {
       cardId: card.id,
@@ -176,6 +182,7 @@ export default function CanvasStage({
       return;
     }
 
+    if (!isV2 && perspectiveCardId === card.id) return;
     const drag = dragRef.current;
     if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
     const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
@@ -427,14 +434,14 @@ export default function CanvasStage({
       />
 
       <div className="stage-toolbar stage-toolbar-center">
-        <div className="segmented ratio-group" role="group" aria-label="Pilih rasio kanvas">
+        <div className="segmented ratio-group" role="group" aria-label="Pilih preset kanvas">
           <button
             type="button"
             className={`seg-btn${is916 ? " is-active" : ""}`}
             aria-pressed={is916}
             onClick={() => onChangeRatio("9:16")}
           >
-            9:16
+            Preset 1
           </button>
           <button
             type="button"
@@ -442,7 +449,7 @@ export default function CanvasStage({
             aria-pressed={!is916}
             onClick={() => onChangeRatio("1:1")}
           >
-            1:1
+            Preset 2
           </button>
         </div>
       </div>

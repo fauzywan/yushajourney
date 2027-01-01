@@ -94,7 +94,7 @@ function loadWorkspace(page) {
   }
 }
 
-function WorkspaceView({ page, isActive, showToast }) {
+function WorkspaceView({ page, showToast }) {
   const isV2 = page === "v2";
   const editorPage = isV2 ? "corner" : "slider";
   const initialRef = useRef(null);
@@ -157,8 +157,6 @@ function WorkspaceView({ page, isActive, showToast }) {
   const handleExitPerspective = useCallback(() => {
     setPerspectiveCardId(null);
   }, []);
-
-  // Global click-outside deselect & exit perspective mode
 
   const handleCopyFormat = useCallback(
     (card) => {
@@ -224,8 +222,6 @@ function WorkspaceView({ page, isActive, showToast }) {
 
   // Scoped Ctrl/Cmd+C and Ctrl/Cmd+V shortcuts
   useEffect(() => {
-    if (!isActive) return undefined;
-
     const handleKeyDown = (e) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.shiftKey || e.altKey) return;
@@ -255,22 +251,41 @@ function WorkspaceView({ page, isActive, showToast }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
+  }, [cards, copiedFormat, handleCopyFormat, handlePasteFormat, selectedCardId]);
 
   const handleChangeRatio = (nextRatio) => {
     if (nextRatio === ratio) return;
     setRatio(nextRatio);
-    const presetMap = isV2 ? V2_PRESET_LAYOUTS[nextRatio] : V1_PRESET_LAYOUTS[nextRatio];
-    if (presetMap) {
+    const presetList = isV2 ? V2_PRESET_LAYOUTS[nextRatio] : V1_PRESET_LAYOUTS[nextRatio];
+    if (Array.isArray(presetList)) {
+      const presetById = new Map(presetList.map((item) => [item.id, item]));
       setCards((prev) =>
         prev.map((card) => {
-          const layout = presetMap[card.id];
+          const layout = presetById.get(card.id);
           if (!layout) return card;
-          return normalizeCardForFormat({ ...card, ...layout }, page);
+          return normalizeCardForFormat(
+            {
+              ...card,
+              x: layout.x,
+              y: layout.y,
+              rotation: layout.rotation ?? card.rotation,
+              scaleCard: layout.scaleCard ?? card.scaleCard,
+              scaleSquare: layout.scaleSquare ?? card.scaleSquare,
+              corners: layout.corners
+                ? {
+                  tl: { ...layout.corners.tl },
+                  tr: { ...layout.corners.tr },
+                  bl: { ...layout.corners.bl },
+                  br: { ...layout.corners.br },
+                }
+                : card.corners,
+            },
+            page
+          );
         })
       );
     }
-    showToast(`Rasio diubah ke ${nextRatio}.`);
+    showToast(`Diubah ke ${nextRatio === "9:16" ? "Preset 1" : "Preset 2"}.`);
   };
 
   const handlePreset1Cards = () => {
@@ -281,7 +296,7 @@ function WorkspaceView({ page, isActive, showToast }) {
     setSelectedCardId(null);
     setPerspectiveCardId(null);
     setNewCardIds([]);
-    showToast("Preset 1 diterapkan.");
+    showToast(`${ratio === "9:16" ? "Preset 1" : "Preset 2"} diterapkan.`);
   };
 
   const handleBlankCards = () => {
@@ -645,10 +660,10 @@ export default function App() {
       <Header activePage={activePage} onSwitchPage={setActivePage} />
 
       <div hidden={activePage !== "v1"}>
-        <WorkspaceView page="v1" isActive={activePage === "v1"} showToast={showToast} />
+        <WorkspaceView page="v1" showToast={showToast} />
       </div>
       <div hidden={activePage !== "v2"}>
-        <WorkspaceView page="v2" isActive={activePage === "v2"} showToast={showToast} />
+        <WorkspaceView page="v2" showToast={showToast} />
       </div>
 
       <footer className="app-footer">
