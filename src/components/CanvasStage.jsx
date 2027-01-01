@@ -5,6 +5,11 @@ import { cssMatrix3dFromCorners, hasCustomCorners } from "../utils/homography.js
 
 const CORNER_KEYS = ["tl", "tr", "br", "bl"];
 
+function getPointerDistance(points) {
+  if (points.length < 2) return 0;
+  return Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+}
+
 export default function CanvasStage({
   activePage,
   ratio,
@@ -37,6 +42,10 @@ export default function CanvasStage({
   const cornerDragRef = useRef(null);
   const rotateDragRef = useRef(null);
   const photoDragRef = useRef(null);
+  const stagePointersRef = useRef(new Map());
+  const photoPinchRef = useRef(null);
+  const cardPointersRef = useRef(new Map());
+  const cardPinchRef = useRef(null);
   const lastCardTapRef = useRef({ id: null, time: 0 });
   const cardElRefs = useRef({});
   const [stageScale, setStageScale] = useState(1);
@@ -103,6 +112,27 @@ export default function CanvasStage({
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
 
+    // Track pointers for 2-finger pinch-to-zoom on card
+    cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const isCardInPerspective = !isV2 && perspectiveCardId === card.id;
+
+    if (cardPointersRef.current.size === 2 && !isCardInPerspective) {
+      const pts = Array.from(cardPointersRef.current.values());
+      const startDist = getPointerDistance(pts);
+      if (startDist > 10) {
+        dragRef.current = null;
+        lastCardTapRef.current = { id: null, time: 0 };
+        cardPinchRef.current = {
+          cardId: card.id,
+          startDist,
+          origScale: isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1,
+        };
+        onSelectCard(card.id);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
     const now = Date.now();
     const isDoubleTap =
       !isV2 &&
@@ -116,6 +146,13 @@ export default function CanvasStage({
     }
 
     lastCardTapRef.current = { id: card.id, time: now };
+
+    // Lock card dragging while perspective mode is active on this card
+    if (isCardInPerspective) {
+      dragRef.current = null;
+      return;
+    }
+
     onSelectCard(card.id);
     dragRef.current = {
       cardId: card.id,
@@ -130,6 +167,22 @@ export default function CanvasStage({
   };
 
   const handleCardPointerMove = (e, card) => {
+    if (cardPointersRef.current.has(e.pointerId)) {
+      cardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Pinch-to-zoom card with 2 fingers
+    const pinch = cardPinchRef.current;
+    if (pinch && pinch.cardId === card.id && cardPointersRef.current.size >= 2) {
+      const pts = Array.from(cardPointersRef.current.values());
+      const dist = getPointerDistance(pts);
+      if (dist > 0 && pinch.startDist > 0) {
+        onSetCardScale(card.id, clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2));
+      }
+      return;
+    }
+
+    if (!isV2 && perspectiveCardId === card.id) return;
     const drag = dragRef.current;
     if (!drag || drag.cardId !== card.id || drag.pointerId !== e.pointerId) return;
     const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
@@ -145,14 +198,19 @@ export default function CanvasStage({
   };
 
   const handleCardPointerUp = (e) => {
+    cardPointersRef.current.delete(e.pointerId);
+    if (cardPointersRef.current.size < 2) {
+      cardPinchRef.current = null;
+    }
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag && drag.pointerId === e.pointerId) {
+      dragRef.current = null;
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch (_err) {
       // ignore
     }
-    dragRef.current = null;
   };
 
   const handleCornerPointerDown = (e, card, cornerKey) => {
@@ -196,7 +254,6 @@ export default function CanvasStage({
     const rawDx = (e.clientX - drag.startX) / stageScale;
     const rawDy = (e.clientY - drag.startY) / stageScale;
 
-    // Default (both v2 and v1 outside perspective mode): uniform proportional resize
     if (!drag.isPerspective) {
       const signX = cornerKey === "tr" || cornerKey === "br" ? 1 : -1;
       const signY = cornerKey === "br" || cornerKey === "bl" ? 1 : -1;
@@ -205,7 +262,6 @@ export default function CanvasStage({
       return;
     }
 
-    // Perspective mode (v1 after double-click / button): drag each corner freely
     const cardScale = card.scaleCard ?? 1;
     const rad = (-(card.rotation || 0) * Math.PI) / 180;
     const cos = Math.cos(rad);
@@ -269,9 +325,37 @@ export default function CanvasStage({
 
   const handleStagePointerDown = (e) => {
     if (e.target !== e.currentTarget && !e.target.classList?.contains("cards-layer")) return;
-    onExitPerspective();
+
+    // Exit perspective mode without dragging/zooming photo
+    if (!isV2 && perspectiveCardId) {
+      onExitPerspective();
+      onSelectCard(null);
+      photoDragRef.current = null;
+      photoPinchRef.current = null;
+      stagePointersRef.current.clear();
+      return;
+    }
+
     onSelectCard(null);
     if (!photoUrl || (e.button !== 0 && e.pointerType === "mouse")) return;
+
+    stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Start 2-finger pinch-to-zoom on background photo
+    if (stagePointersRef.current.size === 2) {
+      const pts = Array.from(stagePointersRef.current.values());
+      const startDist = getPointerDistance(pts);
+      if (startDist > 10) {
+        photoDragRef.current = null;
+        photoPinchRef.current = {
+          startDist,
+          origScale: photoTransform.scale ?? 1,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+
     photoDragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -283,6 +367,27 @@ export default function CanvasStage({
   };
 
   const handleStagePointerMove = (e) => {
+    if (!isV2 && perspectiveCardId) return;
+
+    if (stagePointersRef.current.has(e.pointerId)) {
+      stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Pinch-to-zoom background photo with 2 fingers
+    const pinch = photoPinchRef.current;
+    if (pinch && stagePointersRef.current.size >= 2) {
+      const pts = Array.from(stagePointersRef.current.values());
+      const dist = getPointerDistance(pts);
+      if (dist > 0 && pinch.startDist > 0) {
+        const nextScale = Math.round(clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2.5) * 100) / 100;
+        onChangePhotoTransform({
+          ...photoTransform,
+          scale: nextScale,
+        });
+      }
+      return;
+    }
+
     const drag = photoDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const rect = stageRef.current?.getBoundingClientRect();
@@ -297,19 +402,25 @@ export default function CanvasStage({
   };
 
   const handleStagePointerUp = (e) => {
+    stagePointersRef.current.delete(e.pointerId);
+    if (stagePointersRef.current.size < 2) {
+      photoPinchRef.current = null;
+    }
     const drag = photoDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag && drag.pointerId === e.pointerId) {
+      photoDragRef.current = null;
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch (_err) {
       // ignore
     }
-    photoDragRef.current = null;
   };
 
   const is916 = ratio === "9:16";
   const canClickStageToUpload = !photoUrl;
   const isBlankCards = cards.length === 0;
+  const isAnyPerspectiveActive = !isV2 && Boolean(perspectiveCardId);
 
   return (
     <section className="stage-column" aria-label="Pratinjau kanvas">
@@ -345,13 +456,18 @@ export default function CanvasStage({
       <div className="stage-shell">
         <div
           ref={stageRef}
-          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${canClickStageToUpload ? " is-uploadable" : " is-photo-draggable"
+          className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${canClickStageToUpload
+              ? " is-uploadable"
+              : isAnyPerspectiveActive
+                ? " is-perspective-locked"
+                : " is-photo-draggable"
             }`}
           tabIndex={0}
           aria-label="Area kanvas foto dan kartu lagu"
           onClick={(e) => {
             if (
               canClickStageToUpload &&
+              !isAnyPerspectiveActive &&
               (e.target === e.currentTarget ||
                 e.target.classList?.contains("cards-layer") ||
                 e.target.closest?.(".stage-empty"))
@@ -514,16 +630,22 @@ export default function CanvasStage({
                     onPointerCancel={handleCardPointerUp}
                   >
                     {isV2 ? (
-                      <img
-                        className="song-card-square-cover"
-                        src={card.coverUrl}
-                        alt={`Sampul ${card.title}`}
-                        crossOrigin="anonymous"
-                        draggable={false}
-                        onError={(e) => {
-                          e.currentTarget.src = makeCoverFallback(card.title);
-                        }}
-                      />
+                      <div className="song-card-square-wrap">
+                        <div className="song-card-square-img-box">
+                          <img
+                            className="song-card-square-cover"
+                            src={card.coverUrl}
+                            alt={`Sampul ${card.title}`}
+                            crossOrigin="anonymous"
+                            draggable={false}
+                            onError={(e) => {
+                              e.currentTarget.src = makeCoverFallback(card.title);
+                            }}
+                          />
+                        </div>
+                        <p className="song-card-square-title">{card.title}</p>
+                        <p className="song-card-square-artist">{card.artist}</p>
+                      </div>
                     ) : (
                       <div className="song-card-main">
                         <div className="song-card-cover-wrap">

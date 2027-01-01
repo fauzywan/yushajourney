@@ -425,11 +425,29 @@ body {
   min-width: 0;
   max-width: none;
   width: calc(108px * var(--stage-scale));
-  height: calc(108px * var(--stage-scale));
+  height: auto;
   padding: 0;
   background: transparent;
+  box-shadow: none;
+  border-radius: calc(12px * var(--stage-scale));
+  overflow: visible;
+}
+
+.song-card-square-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(4px * var(--stage-scale));
+  width: 100%;
+}
+
+.song-card-square-img-box {
+  width: 100%;
+  aspect-ratio: 1 / 1;
   border-radius: calc(12px * var(--stage-scale));
   overflow: hidden;
+  box-shadow: var(--shadow-card);
+  background: #1c1818;
 }
 
 .song-card-square-cover {
@@ -438,6 +456,32 @@ body {
   object-fit: cover;
   display: block;
   pointer-events: none;
+}
+
+.song-card-square-title,
+.song-card-square-artist {
+  margin: 0;
+  width: 100%;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.song-card-square-title {
+  font-size: calc(11.5px * var(--stage-scale));
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.song-card-square-artist {
+  font-size: calc(9.5px * var(--stage-scale));
+  font-weight: 500;
+  line-height: 1.15;
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .song-card:active {
@@ -1037,4 +1081,18 @@ body {
     padding: 5px 8px;
     font-size: 11.5px;
   }
+}
+
+.canvas-stage.is-perspective-locked {
+  cursor: default;
+}
+
+.song-card.is-perspective {
+  border-color: var(--perspective);
+  border-style: dashed;
+  cursor: default;
+}
+
+.song-card.is-perspective:active {
+  cursor: default;
 }

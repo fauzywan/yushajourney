@@ -39,27 +39,6 @@ function truncateText(ctx, text, maxWidth) {
   return out + "…";
 }
 
-function wrapTextLines(ctx, text, maxWidth, maxLines) {
-  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  const lines = [];
-  let current = words[0];
-  for (let i = 1; i < words.length; i += 1) {
-    const next = current + " " + words[i];
-    if (ctx.measureText(next).width <= maxWidth) {
-      current = next;
-    } else {
-      lines.push(current);
-      current = words[i];
-      if (lines.length === maxLines - 1) break;
-    }
-  }
-  if (lines.length < maxLines) {
-    lines.push(truncateText(ctx, current, maxWidth));
-  }
-  return lines.slice(0, maxLines);
-}
-
 function warpCanvasByQuad(srcCanvas, quadCorners) {
   const sw = srcCanvas.width;
   const sh = srcCanvas.height;
@@ -148,7 +127,7 @@ function warpCanvasByQuad(srcCanvas, quadCorners) {
   return { canvas: dstCanvas, drawOffsetX: -offsetX, drawOffsetY: -offsetY };
 }
 
-function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, storyLines) {
+function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg) {
   drawRoundedRect(ctx, 0, 0, cardW, cardH, 12 * scale);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
@@ -195,91 +174,6 @@ function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, c
   ctx.fillStyle = "#6b7280";
   ctx.font = `500 ${Math.round(10.5 * scale)}px Inter, Arial, sans-serif`;
   ctx.fillText(truncateText(ctx, card.artist, textMaxW), textX, innerTop + coverSize * 0.72);
-
-  if (storyLines.length > 0) {
-    const dividerY = innerTop + coverSize + 5 * scale;
-    ctx.strokeStyle = "#e5e7eb";
-    ctx.lineWidth = Math.max(2, scale * 0.8);
-    ctx.beginPath();
-    ctx.moveTo(innerLeft, dividerY);
-    ctx.lineTo(cardW - pad, dividerY);
-    ctx.stroke();
-
-    ctx.fillStyle = "#374151";
-    ctx.font = `400 ${Math.round(10 * scale)}px Inter, Arial, sans-serif`;
-    ctx.textBaseline = "top";
-    storyLines.forEach((line, i) => {
-      ctx.fillText(line, innerLeft, dividerY + 5 * scale + i * 13.5 * scale);
-    });
-  }
-}
-
-function drawSquareCard(ctx, card, cx, cy, scale, coverImg) {
-  const cardScale = typeof card.scaleSquare === "number" ? card.scaleSquare : 1;
-  const s = scale * cardScale;
-  const boxW = 96 * s;
-  const coverSize = 88 * s;
-  const gap = 5 * s;
-  const hasStory = Boolean(card.story && card.story.trim());
-
-  ctx.font = `400 ${Math.round(10 * s)}px Inter, Arial, sans-serif`;
-  const storyLines = hasStory ? wrapTextLines(ctx, card.story, boxW, 2) : [];
-  const titleH = 16 * s;
-  const artistH = 14 * s;
-  const storyH = storyLines.length > 0 ? 3 * s + storyLines.length * 13.5 * s : 0;
-  const totalH = coverSize + gap + titleH + artistH + storyH;
-
-  const topY = cy - totalH / 2;
-  const coverX = cx - coverSize / 2;
-
-  // Cover album persegi dengan bayangan
-  ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
-  ctx.shadowBlur = 18 * (s / 2.5);
-  ctx.shadowOffsetY = 6 * (s / 2.5);
-  drawRoundedRect(ctx, coverX, topY, coverSize, coverSize, 10 * s);
-  ctx.fillStyle = "#1c1818";
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  drawRoundedRect(ctx, coverX, topY, coverSize, coverSize, 10 * s);
-  ctx.clip();
-  if (coverImg) {
-    ctx.drawImage(coverImg, coverX, topY, coverSize, coverSize);
-  } else {
-    ctx.fillStyle = "#8C1B16";
-    ctx.fillRect(coverX, topY, coverSize, coverSize);
-  }
-  ctx.restore();
-
-  // Teks putih rata tengah dengan text-shadow gelap
-  ctx.save();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
-  ctx.shadowBlur = 4 * (s / 2.2);
-  ctx.shadowOffsetY = 1 * (s / 2.2);
-
-  let cursorY = topY + coverSize + gap;
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `700 ${Math.round(13 * s)}px Inter, Arial, sans-serif`;
-  ctx.fillText(truncateText(ctx, card.title, boxW), cx, cursorY);
-
-  cursorY += titleH;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
-  ctx.font = `500 ${Math.round(10.5 * s)}px Inter, Arial, sans-serif`;
-  ctx.fillText(truncateText(ctx, card.artist, boxW), cx, cursorY);
-
-  if (storyLines.length > 0) {
-    cursorY += artistH + 3 * s;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-    ctx.font = `400 ${Math.round(10 * s)}px Inter, Arial, sans-serif`;
-    storyLines.forEach((line, i) => {
-      ctx.fillText(line, cx, cursorY + i * 13.5 * s);
-    });
-  }
-  ctx.restore();
 }
 
 export async function renderExportPngBlob({
@@ -287,13 +181,12 @@ export async function renderExportPngBlob({
   photoUrl,
   photoTransform = { x: 0, y: 0, scale: 1 },
   cards,
-  editorPage = "corner",
-  cardFormat = "card",
+  editorPage = "slider",
 }) {
+  const isV2 = editorPage === "corner";
   const width = 1080;
   const height = ratio === "9:16" ? 1920 : 1080;
   const scale = width / REF_STAGE_WIDTH;
-  const isSquareFormat = cardFormat === "square";
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -301,8 +194,8 @@ export async function renderExportPngBlob({
   const ctx = canvas.getContext("2d");
 
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, "#f2ebeb");
-  bgGrad.addColorStop(0.5, "#faf8f8");
+  bgGrad.addColorStop(0, "#f2eded");
+  bgGrad.addColorStop(0.5, "#f9f7f7");
   bgGrad.addColorStop(1, "#e8dfdf");
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
@@ -337,56 +230,100 @@ export async function renderExportPngBlob({
   for (const card of cards) {
     const cx = (card.x / 100) * width;
     const cy = (card.y / 100) * height;
-
     let coverImg = await loadImageCorsSafe(card.coverUrl);
     if (!coverImg) {
       coverImg = await loadImageCorsSafe(makeCoverFallback(card.title, "#8C1B16", "#4a0e0b"));
     }
 
-    if (isSquareFormat) {
-      drawSquareCard(ctx, card, cx, cy, scale, coverImg);
+    if (isV2) {
+      const cardScale = card.scaleSquare ?? 0.84;
+      const s = scale * cardScale;
+      const boxSize = 108 * s;
+      const titleGap = 6 * s;
+      const titleSize = 11.5 * s;
+      const artistSize = 9.5 * s;
+      const totalH = boxSize + titleGap + titleSize + 2 * s + artistSize;
+      const topY = -totalH / 2;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Cover with shadow
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+      ctx.shadowBlur = 18 * (s / 2.5);
+      ctx.shadowOffsetY = 6 * (s / 2.5);
+      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxSize, 12 * s);
+      ctx.fillStyle = "#1c1818";
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxSize, 12 * s);
+      ctx.clip();
+      if (coverImg) {
+        ctx.drawImage(coverImg, -boxSize / 2, topY, boxSize, boxSize);
+      }
+      ctx.restore();
+
+      // Title & artist centered below cover
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+      ctx.shadowBlur = 4 * s;
+      ctx.shadowOffsetY = 1 * s;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${Math.max(10, Math.round(titleSize))}px Inter, Arial, sans-serif`;
+      ctx.fillText(truncateText(ctx, card.title, boxSize + 8 * s), 0, topY + boxSize + titleGap);
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.font = `500 ${Math.max(9, Math.round(artistSize))}px Inter, Arial, sans-serif`;
+      ctx.fillText(
+        truncateText(ctx, card.artist, boxSize + 8 * s),
+        0,
+        topY + boxSize + titleGap + titleSize + 2 * s
+      );
+
+      ctx.restore();
       continue;
     }
 
-    const cardScale = typeof card.scaleCard === "number" ? card.scaleCard : 1;
-    const pad = 7 * scale;
-    const coverSize = 44 * scale;
-    const gap = 8 * scale;
-    const minCardW = 152 * scale;
-    const maxCardW = 228 * scale;
-    const maxTextW = maxCardW - pad * 2 - coverSize - gap - 4 * scale;
+    // v1 card export
+    const cardScale = card.scaleCard ?? 1;
+    const s = scale * cardScale;
+    const pad = 7 * s;
+    const coverSize = 44 * s;
+    const gap = 8 * s;
+    const minCardW = 152 * s;
+    const maxCardW = 228 * s;
+    const maxTextW = maxCardW - pad * 2 - coverSize - gap - 4 * s;
 
-    ctx.font = `700 ${Math.round(13 * scale)}px Inter, Arial, sans-serif`;
+    ctx.font = `700 ${Math.round(13 * s)}px Inter, Arial, sans-serif`;
     const titleW = ctx.measureText(card.title || "").width;
-    ctx.font = `500 ${Math.round(10.5 * scale)}px Inter, Arial, sans-serif`;
+    ctx.font = `500 ${Math.round(10.5 * s)}px Inter, Arial, sans-serif`;
     const artistW = ctx.measureText(card.artist || "").width;
 
     const neededTextW = Math.min(maxTextW, Math.max(titleW, artistW));
     const cardW = Math.ceil(
-      Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * scale))
+      Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * s))
     );
-
-    const hasStory = Boolean(card.story && card.story.trim());
-    ctx.font = `400 ${Math.round(10 * scale)}px Inter, Arial, sans-serif`;
-    const storyLines = hasStory ? wrapTextLines(ctx, card.story, cardW - pad * 2, 2) : [];
-    const storyBlockH =
-      storyLines.length > 0 ? 10 * scale + storyLines.length * (13.5 * scale) : 0;
-    const cardH = Math.ceil(pad * 2 + coverSize + storyBlockH);
+    const cardH = Math.ceil(pad * 2 + coverSize);
 
     const tiltX = card.tiltX || 0;
     const tiltY = card.tiltY || 0;
     const rotZ = card.rotation || 0;
-    const useCornerWarp = editorPage === "corner" && hasCustomCorners(card.corners);
+    const useCornerWarp = hasCustomCorners(card.corners);
 
     if (useCornerWarp) {
       const offscreen = document.createElement("canvas");
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, storyLines);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
 
-      const hw = (cardW / 2) * cardScale;
-      const hh = (cardH / 2) * cardScale;
+      const hw = cardW / 2;
+      const hh = cardH / 2;
       const c = card.corners;
       const radZ = (rotZ * Math.PI) / 180;
       const cosZ = Math.cos(radZ);
@@ -396,16 +333,16 @@ export async function renderExportPngBlob({
         y: px * sinZ + py * cosZ,
       });
       const quad = [
-        rotPt(-hw + c.tl.x * scale * cardScale, -hh + c.tl.y * scale * cardScale),
-        rotPt(hw + c.tr.x * scale * cardScale, -hh + c.tr.y * scale * cardScale),
-        rotPt(hw + c.br.x * scale * cardScale, hh + c.br.y * scale * cardScale),
-        rotPt(-hw + c.bl.x * scale * cardScale, hh + c.bl.y * scale * cardScale),
+        rotPt(-hw + c.tl.x * s, -hh + c.tl.y * s),
+        rotPt(hw + c.tr.x * s, -hh + c.tr.y * s),
+        rotPt(hw + c.br.x * s, hh + c.br.y * s),
+        rotPt(-hw + c.bl.x * s, hh + c.bl.y * s),
       ];
       const warped = warpCanvasByQuad(offscreen, quad);
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (scale / 2.5);
-      ctx.shadowOffsetY = 6 * (scale / 2.5);
+      ctx.shadowBlur = 18 * (s / 2.5);
+      ctx.shadowOffsetY = 6 * (s / 2.5);
       ctx.drawImage(warped.canvas, cx + warped.drawOffsetX, cy + warped.drawOffsetY);
       ctx.restore();
     } else if (tiltX !== 0 || tiltY !== 0) {
@@ -413,11 +350,11 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, storyLines);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
 
-      const hw = (cardW / 2) * cardScale;
-      const hh = (cardH / 2) * cardScale;
-      const pDist = 600 * scale;
+      const hw = cardW / 2;
+      const hh = cardH / 2;
+      const pDist = 600 * s;
       const quad = [
         project3DPoint(-hw, -hh, tiltX, tiltY, rotZ, pDist),
         project3DPoint(hw, -hh, tiltX, tiltY, rotZ, pDist),
@@ -427,19 +364,18 @@ export async function renderExportPngBlob({
       const warped = warpCanvasByQuad(offscreen, quad);
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (scale / 2.5);
-      ctx.shadowOffsetY = 6 * (scale / 2.5);
+      ctx.shadowBlur = 18 * (s / 2.5);
+      ctx.shadowOffsetY = 6 * (s / 2.5);
       ctx.drawImage(warped.canvas, cx + warped.drawOffsetX, cy + warped.drawOffsetY);
       ctx.restore();
     } else {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((rotZ * Math.PI) / 180);
-      ctx.scale(cardScale, cardScale);
       ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (scale / 2.5);
-      ctx.shadowOffsetY = 6 * (scale / 2.5);
-      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 12 * scale);
+      ctx.shadowBlur = 18 * (s / 2.5);
+      ctx.shadowOffsetY = 6 * (s / 2.5);
+      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 12 * s);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
 
@@ -447,7 +383,7 @@ export async function renderExportPngBlob({
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.translate(-cardW / 2, -cardH / 2);
-      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, storyLines);
+      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
       ctx.restore();
     }
   }
