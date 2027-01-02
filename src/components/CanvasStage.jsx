@@ -15,6 +15,7 @@ export default function CanvasStage({
   ratio,
   photoUrl,
   photoTransform,
+  isPhotoLocked = false,
   cards,
   selectedCardId,
   perspectiveCardId,
@@ -22,8 +23,10 @@ export default function CanvasStage({
   exportingAction,
   onChangeRatio,
   onUploadPhoto,
+  onPhotoLoad,
   onApplyPreset,
   onBlankCards,
+  onDownloadLayout,
   onChangePhotoTransform,
   onSelectCard,
   onTogglePerspective,
@@ -333,7 +336,12 @@ export default function CanvasStage({
     }
 
     onSelectCard(null);
-    if (!photoUrl || (e.button !== 0 && e.pointerType === "mouse")) return;
+    if (!photoUrl || isPhotoLocked || (e.button !== 0 && e.pointerType === "mouse")) {
+      photoDragRef.current = null;
+      photoPinchRef.current = null;
+      stagePointersRef.current.clear();
+      return;
+    }
 
     stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -362,7 +370,7 @@ export default function CanvasStage({
   };
 
   const handleStagePointerMove = (e) => {
-    if (!isV2 && perspectiveCardId) return;
+    if (isPhotoLocked || (!isV2 && perspectiveCardId)) return;
 
     if (stagePointersRef.current.has(e.pointerId)) {
       stagePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -374,7 +382,7 @@ export default function CanvasStage({
       const dist = getPointerDistance(pts);
       if (dist > 0 && pinch.startDist > 0) {
         const nextScale =
-          Math.round(clamp(pinch.origScale * (dist / pinch.startDist), 0.5, 2.5) * 100) / 100;
+          Math.round(Math.max(0.5, pinch.origScale * (dist / pinch.startDist)) * 100) / 100;
         onChangePhotoTransform({
           ...photoTransform,
           scale: nextScale,
@@ -452,10 +460,10 @@ export default function CanvasStage({
         <div
           ref={stageRef}
           className={`canvas-stage ${is916 ? "ratio-9-16" : "ratio-1-1"}${canClickStageToUpload
-              ? " is-uploadable"
-              : isAnyPerspectiveActive
-                ? " is-perspective-locked"
-                : " is-photo-draggable"
+            ? " is-uploadable"
+            : isAnyPerspectiveActive || isPhotoLocked
+              ? " is-perspective-locked"
+              : " is-photo-draggable"
             }`}
           tabIndex={0}
           aria-label="Area kanvas foto dan kartu lagu"
@@ -480,6 +488,9 @@ export default function CanvasStage({
               className="stage-photo"
               src={photoUrl}
               alt="Foto latar kanvas"
+              onLoad={(e) => {
+                onPhotoLoad?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+              }}
               style={{
                 transform: `translate(${photoTransform.x}%, ${photoTransform.y}%) scale(${photoTransform.scale})`,
               }}
@@ -504,7 +515,6 @@ export default function CanvasStage({
               const corners = isV2 ? createDefaultCorners() : card.corners || createDefaultCorners();
               const rotZ = isV2 ? 0 : card.rotation || 0;
               const cardScale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
-              const cardRadius = card.cardRadius ?? 12;
               const radZ = (rotZ * Math.PI) / 180;
               const cosZ = Math.cos(radZ);
               const sinZ = Math.sin(radZ);
@@ -513,33 +523,28 @@ export default function CanvasStage({
                 y: px * sinZ + py * cosZ,
               });
 
-              const customDimensionStyle = {};
-              if (card.cardWidth != null) {
-                customDimensionStyle.width = `calc(${card.cardWidth}px * var(--stage-scale))`;
-                customDimensionStyle.minWidth = 0;
-                customDimensionStyle.maxWidth = "none";
-              }
-              if (!isV2) {
-                customDimensionStyle.borderRadius = `calc(${cardRadius}px * var(--stage-scale))`;
-                if (card.cardHeight != null) {
-                  customDimensionStyle.height = `calc(${card.cardHeight}px * var(--stage-scale))`;
-                  customDimensionStyle.display = "flex";
-                  customDimensionStyle.alignItems = "center";
-                }
-              }
-
-              const squareImgBoxStyle = {
-                borderRadius: `calc(${cardRadius}px * var(--stage-scale))`,
+              const customRadius =
+                card.cardRadius != null ? `calc(${card.cardRadius}px * var(--stage-scale))` : undefined;
+              const customSizeStyle = {
+                ...(card.cardWidth != null
+                  ? {
+                    width: `calc(${card.cardWidth}px * var(--stage-scale))`,
+                    minWidth: 0,
+                    maxWidth: "none",
+                  }
+                  : {}),
                 ...(card.cardHeight != null
                   ? {
                     height: `calc(${card.cardHeight}px * var(--stage-scale))`,
-                    aspectRatio: "auto",
+                    display: "flex",
+                    alignItems: "center",
                   }
                   : {}),
+                ...(customRadius ? { borderRadius: customRadius } : {}),
               };
 
               let cardStyle = {
-                ...customDimensionStyle,
+                ...customSizeStyle,
                 transform: `translate(-50%, -50%) scale(${cardScale})`,
               };
 
@@ -547,13 +552,13 @@ export default function CanvasStage({
                 if (size && hasCustomCorners(corners)) {
                   const matrix = cssMatrix3dFromCorners(size.w, size.h, corners, stageScale);
                   cardStyle = {
-                    ...customDimensionStyle,
+                    ...customSizeStyle,
                     transformOrigin: "0 0",
                     transform: `rotate(${rotZ}deg) scale(${cardScale}) translate(${-size.w / 2}px, ${-size.h / 2}px) ${matrix}`,
                   };
                 } else {
                   cardStyle = {
-                    ...customDimensionStyle,
+                    ...customSizeStyle,
                     transform: `translate(-50%, -50%) rotate(${rotZ}deg) scale(${cardScale})`,
                   };
                 }
@@ -647,7 +652,18 @@ export default function CanvasStage({
                   >
                     {isV2 ? (
                       <div className="song-card-square-wrap">
-                        <div className="song-card-square-img-box" style={squareImgBoxStyle}>
+                        <div
+                          className="song-card-square-img-box"
+                          style={{
+                            ...(card.cardHeight != null
+                              ? {
+                                height: `calc(${card.cardHeight}px * var(--stage-scale))`,
+                                aspectRatio: "auto",
+                              }
+                              : {}),
+                            ...(customRadius ? { borderRadius: customRadius } : {}),
+                          }}
+                        >
                           <img
                             className="song-card-square-cover"
                             src={card.coverUrl}
@@ -663,7 +679,7 @@ export default function CanvasStage({
                         <p className="song-card-square-artist">{card.artist}</p>
                       </div>
                     ) : (
-                      <div className="song-card-main">
+                      <div className="song-card-main" style={{ width: "100%" }}>
                         <div className="song-card-cover-wrap">
                           <img
                             className="song-card-cover"
@@ -756,19 +772,24 @@ export default function CanvasStage({
           Unggah Foto
         </button>
         <select
-          className="btn btn-outline"
-          aria-label="Pilih present kartu"
-          value=""
+          className="input-field"
+          aria-label="Pilih present"
+          defaultValue=""
           onChange={(e) => {
             const val = e.target.value;
-            if (val) onApplyPreset(val);
+            if (!val) return;
+            onApplyPreset(val);
+            e.target.value = "";
           }}
         >
           <option value="" disabled>
             Present
           </option>
-          <option value="9:16">Present 1 (9:16 recommended)</option>
-          <option value="1:1">Present 2 (1:1 recommended)</option>
+          <option value="present1">Present 1 (9:16 recommended)</option>
+          <option value="present2">Present 2 (9:16 recommended)</option>
+          <option value="present3">Present 3 (1:1 recommended)</option>
+          <option value="present4">Present 4 (1:1 recommended)</option>
+          <option value="present5">Present 5 (9:16 recommended)</option>
         </select>
         <button
           type="button"
@@ -778,6 +799,14 @@ export default function CanvasStage({
         >
           Blank
         </button>
+        {/* <button
+          type="button"
+          className="btn btn-outline"
+          disabled={cards.length === 0}
+          onClick={onDownloadLayout}
+        >
+          Unduh Layout
+        </button> */}
         <button
           type="button"
           className="btn btn-dark btn-icon"

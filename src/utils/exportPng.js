@@ -9,7 +9,7 @@ function loadImageCorsSafe(src) {
       return;
     }
     const img = new Image();
-    if (!src.startsWith("data:")) {
+    if (!src.startsWith("data:") && !src.startsWith("blob:") && !src.startsWith("/")) {
       img.crossOrigin = "anonymous";
     }
     img.onload = () => resolve(img);
@@ -27,6 +27,23 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
+}
+
+function drawImageCover(ctx, img, x, y, w, h) {
+  const imgRatio = img.width / img.height;
+  const boxRatio = w / h;
+  let sx = 0;
+  let sy = 0;
+  let sw = img.width;
+  let sh = img.height;
+  if (imgRatio > boxRatio) {
+    sw = img.height * boxRatio;
+    sx = (img.width - sw) / 2;
+  } else {
+    sh = img.width / boxRatio;
+    sy = (img.height - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
 function truncateText(ctx, text, maxWidth) {
@@ -127,8 +144,9 @@ function warpCanvasByQuad(srcCanvas, quadCorners) {
   return { canvas: dstCanvas, drawOffsetX: -offsetX, drawOffsetY: -offsetY };
 }
 
-function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg, borderRadius) {
-  drawRoundedRect(ctx, 0, 0, cardW, cardH, borderRadius);
+function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg) {
+  const cardRadius = (card.cardRadius ?? 12) * scale;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, cardRadius);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
 
@@ -136,7 +154,7 @@ function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, c
   const innerTop = (cardH - coverSize) / 2;
 
   ctx.save();
-  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, Math.min(8 * scale, coverSize / 2));
+  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, 8 * scale);
   ctx.clip();
   if (coverImg) {
     ctx.drawImage(coverImg, innerLeft, innerTop, coverSize, coverSize);
@@ -202,27 +220,23 @@ export async function renderExportPngBlob({
 
   if (photoUrl) {
     const photo = await loadImageCorsSafe(photoUrl);
-    if (photo) {
+    if (photo && photo.width > 0 && photo.height > 0) {
       const imgRatio = photo.width / photo.height;
       const boxRatio = width / height;
-      let sx = 0;
-      let sy = 0;
-      let sw = photo.width;
-      let sh = photo.height;
+      let drawW = width;
+      let drawH = height;
       if (imgRatio > boxRatio) {
-        sw = photo.height * boxRatio;
-        sx = (photo.width - sw) / 2;
+        drawH = width / imgRatio;
       } else {
-        sh = photo.width / boxRatio;
-        sy = (photo.height - sh) / 2;
+        drawW = height * imgRatio;
       }
-      const pScale = photoTransform?.scale ?? 1;
-      const px = ((photoTransform?.x ?? 0) / 100) * width;
-      const py = ((photoTransform?.y ?? 0) / 100) * height;
+      const pScale = Math.max(0.5, Number(photoTransform?.scale ?? 1) || 1);
+      const px = ((Number(photoTransform?.x ?? 0) || 0) / 100) * width;
+      const py = ((Number(photoTransform?.y ?? 0) || 0) / 100) * height;
       ctx.save();
       ctx.translate(width / 2 + px, height / 2 + py);
       ctx.scale(pScale, pScale);
-      ctx.drawImage(photo, sx, sy, sw, sh, -width / 2, -height / 2, width, height);
+      ctx.drawImage(photo, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     }
   }
@@ -235,14 +249,12 @@ export async function renderExportPngBlob({
       coverImg = await loadImageCorsSafe(makeCoverFallback(card.title, "#8C1B16", "#4a0e0b"));
     }
 
-    const radiusPx = card.cardRadius ?? 12;
-
     if (isV2) {
       const cardScale = card.scaleSquare ?? 0.84;
       const s = scale * cardScale;
       const boxW = (card.cardWidth ?? 108) * s;
       const boxH = (card.cardHeight ?? card.cardWidth ?? 108) * s;
-      const cardRadius = radiusPx * s;
+      const boxRadius = (card.cardRadius ?? 12) * s;
       const titleGap = 6 * s;
       const titleSize = 11.5 * s;
       const artistSize = 9.5 * s;
@@ -252,23 +264,25 @@ export async function renderExportPngBlob({
       ctx.save();
       ctx.translate(cx, cy);
 
+      // Cover with shadow
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
       ctx.shadowBlur = 18 * (s / 2.5);
       ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, cardRadius);
+      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, boxRadius);
       ctx.fillStyle = "#1c1818";
       ctx.fill();
       ctx.restore();
 
       ctx.save();
-      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, cardRadius);
+      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, boxRadius);
       ctx.clip();
       if (coverImg) {
-        ctx.drawImage(coverImg, -boxW / 2, topY, boxW, boxH);
+        drawImageCover(ctx, coverImg, -boxW / 2, topY, boxW, boxH);
       }
       ctx.restore();
 
+      // Title & artist centered below cover
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
@@ -307,14 +321,17 @@ export async function renderExportPngBlob({
     const artistW = ctx.measureText(card.artist || "").width;
 
     const neededTextW = Math.min(maxTextW, Math.max(titleW, artistW));
-    const autoCardW = Math.ceil(
-      Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * s))
-    );
-    const autoCardH = Math.ceil(pad * 2 + coverSize);
-
-    const cardW = card.cardWidth != null ? Math.ceil(card.cardWidth * s) : autoCardW;
-    const cardH = card.cardHeight != null ? Math.ceil(card.cardHeight * s) : autoCardH;
-    const borderRadius = radiusPx * s;
+    const cardW =
+      card.cardWidth != null
+        ? Math.ceil(card.cardWidth * s)
+        : Math.ceil(
+          Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * s))
+        );
+    const cardH =
+      card.cardHeight != null
+        ? Math.ceil(card.cardHeight * s)
+        : Math.ceil(pad * 2 + coverSize);
+    const cardRadius = (card.cardRadius ?? 12) * s;
 
     const tiltX = card.tiltX || 0;
     const tiltY = card.tiltY || 0;
@@ -326,7 +343,7 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
 
       const hw = cardW / 2;
       const hh = cardH / 2;
@@ -356,7 +373,7 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
+      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
 
       const hw = cardW / 2;
       const hh = cardH / 2;
@@ -381,7 +398,7 @@ export async function renderExportPngBlob({
       ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
       ctx.shadowBlur = 18 * (s / 2.5);
       ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, borderRadius);
+      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, cardRadius);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
 
@@ -389,7 +406,7 @@ export async function renderExportPngBlob({
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.translate(-cardW / 2, -cardH / 2);
-      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg, borderRadius);
+      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
       ctx.restore();
     }
   }

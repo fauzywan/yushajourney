@@ -13,6 +13,7 @@ export default function EditorPanel({
   searchResults,
   photoUrl,
   photoTransform,
+  isPhotoLocked = false,
   onSearchQueryChange,
   onSearchSubmit,
   onClearSearch,
@@ -28,17 +29,21 @@ export default function EditorPanel({
   onPasteMirrorFormat,
   onResetCardTransform,
   onDeleteCard,
-  onClearAllCards,
   onChangePhotoTransform,
   onResetPhotoTransform,
+  onTogglePhotoLock,
 }) {
   const searchInputRef = useRef(null);
   const isV2 = activePage === "v2";
   const selectedCard = cards.find((c) => c.id === selectedCardId) || null;
   const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
+  const photoScaleSliderMax = Math.max(300, Math.ceil(photoScalePct / 50) * 50);
+
   const scalePct = selectedCard
     ? Math.round((isV2 ? selectedCard.scaleSquare ?? 0.84 : selectedCard.scaleCard ?? 1) * 100)
     : 100;
+  const cardScaleSliderMax = Math.max(250, Math.ceil(scalePct / 50) * 50);
+
   const defaultWidth = isV2 ? 108 : 190;
   const defaultHeight = isV2 ? 108 : 58;
   const cardWidthVal = selectedCard?.cardWidth ?? defaultWidth;
@@ -143,20 +148,30 @@ export default function EditorPanel({
 
       <section className="panel-card cards-panel">
         <div className="panel-head">
-          <h2>Kartu Musik</h2>
-          <button
-            type="button"
-            className="btn btn-danger-outline btn-xs"
-            disabled={cards.length === 0}
-            onClick={onClearAllCards}
-          >
-            Hapus Semua
-          </button>
+          <h2>Kartu</h2>
+          <div className="button-row">
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              disabled={!selectedCard}
+              onClick={() => selectedCard && onResetCardTransform(selectedCard.id)}
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-outline btn-xs"
+              disabled={!selectedCard}
+              onClick={() => selectedCard && onDeleteCard(selectedCard.id)}
+            >
+              Hapus
+            </button>
+          </div>
         </div>
 
         {!selectedCard ? (
           <p className="muted-note">
-            tidak ada kartu yang dipilih{isV2 ? "" : ", rotasi, dan perspektif"}.
+            Pilih kartu di kanvas untuk mengatur posisi, ukuran{isV2 ? "" : ", rotasi, dan perspektif"}.
           </p>
         ) : (
           <div className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}>
@@ -277,7 +292,7 @@ export default function EditorPanel({
                   className="range-slider"
                   aria-label={`Slider ukuran ${selectedCard.title}`}
                   min={50}
-                  max={Math.max(200, scalePct)}
+                  max={cardScaleSliderMax}
                   step={1}
                   value={scalePct}
                   onChange={(e) => onSetCardScale(selectedCard.id, Number(e.target.value) / 100)}
@@ -331,7 +346,7 @@ export default function EditorPanel({
                   className="range-slider"
                   aria-label={`Slider panjang ${selectedCard.title}`}
                   min={44}
-                  max={Math.max(360, cardHeightVal)}
+                  max={Math.max(240, cardHeightVal)}
                   step={1}
                   value={cardHeightVal}
                   onChange={(e) =>
@@ -360,7 +375,7 @@ export default function EditorPanel({
                   className="range-slider"
                   aria-label={`Slider rounded ${selectedCard.title}`}
                   min={0}
-                  max={Math.max(80, cardRadiusVal)}
+                  max={Math.max(60, cardRadiusVal)}
                   step={1}
                   value={cardRadiusVal}
                   onChange={(e) =>
@@ -395,7 +410,7 @@ export default function EditorPanel({
                 </button>
                 <p className="muted-note perspective-hint">
                   {isPerspectiveActive
-                    ? "Mode perspektif aktif. Geser tiap sudut bebas, atau klik di luar kanvas untuk keluar."
+                    ? "Mode perspektif aktif. Geser tiap sudut bebas, atau klik area kosong kanvas untuk keluar."
                     : "Tekan dua kali pada kartu untuk mengatur perspektif."}
                 </p>
               </div>
@@ -427,20 +442,6 @@ export default function EditorPanel({
                   Tempel Mirror
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-outline btn-xs"
-                onClick={() => onResetCardTransform(selectedCard.id)}
-              >
-                Reset
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger-outline btn-xs"
-                onClick={() => onDeleteCard(selectedCard.id)}
-              >
-                Hapus
-              </button>
             </div>
           </div>
         )}
@@ -449,14 +450,25 @@ export default function EditorPanel({
       <section className="panel-card photo-transform-card">
         <div className="panel-head">
           <h2>Atur Foto</h2>
-          <button
-            type="button"
-            className="btn btn-outline btn-xs"
-            disabled={!photoUrl}
-            onClick={onResetPhotoTransform}
-          >
-            Reset Foto
-          </button>
+          <div className="button-row">
+            <button
+              type="button"
+              className={`btn btn-xs ${isPhotoLocked ? "btn-primary" : "btn-outline"}`}
+              aria-pressed={isPhotoLocked}
+              disabled={!photoUrl}
+              onClick={onTogglePhotoLock}
+            >
+              {isPhotoLocked ? "Buka Kunci" : "Kunci Foto"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              disabled={!photoUrl || isPhotoLocked}
+              onClick={onResetPhotoTransform}
+            >
+              Reset Foto
+            </button>
+          </div>
         </div>
 
         <div className="slider-group">
@@ -469,14 +481,14 @@ export default function EditorPanel({
               type="range"
               className="range-slider"
               min={50}
-              max={250}
+              max={photoScaleSliderMax}
               step={5}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
                   ...photoTransform,
-                  scale: clamp(Number(e.target.value) / 100, 0.5, 2.5),
+                  scale: Math.max(0.5, Number(e.target.value) / 100),
                 })
               }
             />
@@ -485,14 +497,13 @@ export default function EditorPanel({
               className="input-field num-input"
               aria-label="Ukuran foto persen"
               min={50}
-              max={250}
               step={5}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoScalePct}
               onChange={(e) =>
                 onChangePhotoTransform({
                   ...photoTransform,
-                  scale: clamp((Number(e.target.value) || 100) / 100, 0.5, 2.5),
+                  scale: Math.max(0.5, (Number(e.target.value) || 100) / 100),
                 })
               }
             />
@@ -509,7 +520,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -525,7 +536,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoTransform.x}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -547,7 +558,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({
@@ -563,7 +574,7 @@ export default function EditorPanel({
               min={-50}
               max={50}
               step={1}
-              disabled={!photoUrl}
+              disabled={!photoUrl || isPhotoLocked}
               value={photoTransform.y}
               onChange={(e) =>
                 onChangePhotoTransform({
