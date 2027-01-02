@@ -11,6 +11,8 @@
   --danger: #8C1B16;
   --perspective: #2563eb;
   --perspective-dark: #1d4ed8;
+  --p5-red: #e60012;
+  --p5-black: #0b0b0c;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -421,6 +423,7 @@ body {
   touch-action: none;
 }
 
+/* V2 Square Card */
 .song-card.is-square {
   min-width: 0;
   max-width: none;
@@ -484,6 +487,139 @@ body {
   color: rgba(255, 255, 255, 0.88);
 }
 
+/* V3 Persona 5 Card */
+.song-card.is-p5 {
+  min-width: calc(162px * var(--stage-scale));
+  max-width: calc(242px * var(--stage-scale));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.song-card-p5-inner {
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--stage-scale));
+  padding: calc(7.5px * var(--stage-scale)) calc(9px * var(--stage-scale));
+  background: var(--p5-black);
+  border: calc(2.5px * var(--stage-scale)) solid #ffffff;
+  box-shadow:
+    calc(4px * var(--stage-scale)) calc(4px * var(--stage-scale)) 0 var(--p5-red),
+    calc(7px * var(--stage-scale)) calc(7px * var(--stage-scale)) 0 var(--p5-black);
+  transform: skewX(-6.5deg);
+  border-radius: inherit;
+  min-width: 0;
+  height: 100%;
+}
+
+.song-card.is-p5.is-selected .song-card-p5-inner {
+  border-color: #ffffff;
+  box-shadow:
+    calc(4px * var(--stage-scale)) calc(4px * var(--stage-scale)) 0 var(--p5-red),
+    calc(7px * var(--stage-scale)) calc(7px * var(--stage-scale)) 0 var(--p5-black),
+    0 0 0 calc(2px * var(--stage-scale)) var(--p5-red);
+}
+
+.song-card.is-p5.is-perspective .song-card-p5-inner {
+  border-color: var(--perspective);
+  border-style: dashed;
+}
+
+.song-card-p5-cover-wrap {
+  position: relative;
+  width: calc(44px * var(--stage-scale));
+  height: calc(44px * var(--stage-scale));
+  flex-shrink: 0;
+  box-shadow: calc(2.5px * var(--stage-scale)) calc(2.5px * var(--stage-scale)) 0 var(--p5-red);
+}
+
+.song-card-p5-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border: calc(1.8px * var(--stage-scale)) solid #ffffff;
+  background: var(--p5-red);
+  pointer-events: none;
+}
+
+.p5-eq-badge {
+  position: absolute;
+  right: calc(1.5px * var(--stage-scale));
+  bottom: calc(1.5px * var(--stage-scale));
+  width: calc(13px * var(--stage-scale));
+  height: calc(13px * var(--stage-scale));
+  background: var(--p5-red);
+  border: calc(1.1px * var(--stage-scale)) solid #ffffff;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: calc(1.2px * var(--stage-scale));
+  padding-bottom: calc(2.2px * var(--stage-scale));
+  pointer-events: none;
+}
+
+.p5-eq-badge > span {
+  width: calc(1.7px * var(--stage-scale));
+  background: #ffffff;
+}
+
+.p5-eq-badge > span:nth-child(1) {
+  height: calc(4.5px * var(--stage-scale));
+}
+
+.p5-eq-badge > span:nth-child(2) {
+  height: calc(8px * var(--stage-scale));
+}
+
+.p5-eq-badge > span:nth-child(3) {
+  height: calc(5.5px * var(--stage-scale));
+}
+
+.song-card-p5-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(4px * var(--stage-scale));
+  padding-right: calc(4px * var(--stage-scale));
+}
+
+.song-card-p5-title {
+  margin: 0;
+  width: 100%;
+  font-size: calc(12.5px * var(--stage-scale));
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.song-card-p5-artist {
+  display: inline-block;
+  max-width: 100%;
+  padding: calc(1.8px * var(--stage-scale)) calc(5px * var(--stage-scale));
+  background: var(--p5-red);
+  color: #ffffff;
+  font-size: calc(9.5px * var(--stage-scale));
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  transform: skewX(-10deg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .song-card:active {
   cursor: grabbing;
 }
@@ -493,13 +629,26 @@ body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
 }
 
+.song-card.is-p5.is-selected {
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .song-card.is-perspective {
   border-color: var(--perspective);
   border-style: dashed;
 }
 
+.song-card.is-p5.is-perspective {
+  border-color: transparent;
+}
+
 .song-card.is-new {
   border-color: #111827;
+}
+
+.song-card.is-p5.is-new {
+  border-color: transparent;
 }
 
 .corner-handle {
@@ -589,6 +738,7 @@ body {
   align-items: center;
   gap: calc(8px * var(--stage-scale));
   min-width: 0;
+  height: 100%;
 }
 
 .song-card-cover-wrap {
@@ -624,21 +774,21 @@ body {
   pointer-events: none;
 }
 
-.cover-eq-badge>span {
+.cover-eq-badge > span {
   width: calc(1.6px * var(--stage-scale));
   background: #ffffff;
   border-radius: 1px;
 }
 
-.cover-eq-badge>span:nth-child(1) {
+.cover-eq-badge > span:nth-child(1) {
   height: calc(4.5px * var(--stage-scale));
 }
 
-.cover-eq-badge>span:nth-child(2) {
+.cover-eq-badge > span:nth-child(2) {
   height: calc(7.5px * var(--stage-scale));
 }
 
-.cover-eq-badge>span:nth-child(3) {
+.cover-eq-badge > span:nth-child(3) {
   height: calc(5.5px * var(--stage-scale));
 }
 
@@ -706,7 +856,7 @@ body {
 }
 
 .export-bar-bg {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
 }
 
 /* Panels */
@@ -986,7 +1136,7 @@ body {
   text-align: center;
 }
 
-/* Mobile & Tablet reordering: 9:16/1:1 -> Pencarian -> Canvas -> Action bar -> Kartu -> Atur Foto */
+/* Mobile & Tablet reordering */
 @media (max-width: 900px) {
   .workspace {
     display: flex;
@@ -1047,7 +1197,7 @@ body {
   }
 
   .export-bar-bg {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
 

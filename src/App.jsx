@@ -15,6 +15,8 @@ import {
   PRESENT_2_PHOTO_URL,
   PRESENT_4_PHOTO_URL,
   PRESENT_5_PHOTO_URL,
+  V1_PRESET_LAYOUTS,
+  V2_PRESET_LAYOUTS,
   createPresent2Cards,
   createPresent4Cards,
   createPresent5Cards,
@@ -29,39 +31,51 @@ const STORAGE_ACTIVE_PAGE_KEY = "storymatcha:activePage";
 const STORAGE_WORKSPACE_KEYS = {
   v1: "storymatcha:workspace:v1",
   v2: "storymatcha:workspace:v2",
+  v3: "storymatcha:workspace:v3",
 };
-
-function getContainCoverScale(imgW, imgH, ratio) {
-  if (!imgW || !imgH) return 1;
-  const imgRatio = imgW / imgH;
-  const boxRatio = ratio === "9:16" ? 9 / 16 : 1;
-  const coverScale = Math.max(imgRatio / boxRatio, boxRatio / imgRatio);
-  return Math.max(1, Math.ceil(coverScale * 100) / 100);
-}
+const STORAGE_PHOTO_LOCK_KEYS = {
+  v1: "storymatcha:photoLocked:v1",
+  v2: "storymatcha:photoLocked:v2",
+  v3: "storymatcha:photoLocked:v3",
+};
 
 function loadActivePage() {
   try {
     const saved = localStorage.getItem(STORAGE_ACTIVE_PAGE_KEY);
-    return saved === "v2" ? "v2" : "v1";
+    if (saved === "v2" || saved === "v3") return saved;
+    return "v1";
   } catch (_err) {
     return "v1";
   }
 }
 
+function loadPhotoLocked(page) {
+  try {
+    return localStorage.getItem(STORAGE_PHOTO_LOCK_KEYS[page]) === "1";
+  } catch (_err) {
+    return false;
+  }
+}
+
+function getContainCoverScale(imgW, imgH, ratio) {
+  if (!imgW || !imgH) return 1;
+  const boxRatio = ratio === "1:1" ? 1 : 9 / 16;
+  const imgRatio = imgW / imgH;
+  const needed = imgRatio > boxRatio ? imgRatio / boxRatio : boxRatio / imgRatio;
+  return Math.max(1, Math.round(needed * 100) / 100);
+}
+
 function normalizeCardForFormat(card, page) {
   const isV2 = page === "v2";
-  const cardWidth =
-    card.cardWidth != null && Number.isFinite(Number(card.cardWidth))
-      ? Math.max(60, Number(card.cardWidth))
-      : null;
+  const rawWidth = Number(card.cardWidth);
+  const rawHeight = Number(card.cardHeight);
+  const rawRadius = Number(card.cardRadius);
+  const defaultRadius = page === "v3" ? 0 : 12;
+  const cardWidth = Number.isFinite(rawWidth) && rawWidth > 0 ? Math.max(60, Math.round(rawWidth)) : null;
   const cardHeight =
-    card.cardHeight != null && Number.isFinite(Number(card.cardHeight))
-      ? Math.max(44, Number(card.cardHeight))
-      : null;
+    Number.isFinite(rawHeight) && rawHeight > 0 ? Math.max(44, Math.round(rawHeight)) : null;
   const cardRadius =
-    card.cardRadius != null && Number.isFinite(Number(card.cardRadius))
-      ? Math.max(0, Number(card.cardRadius))
-      : 12;
+    Number.isFinite(rawRadius) && rawRadius >= 0 ? Math.round(rawRadius) : defaultRadius;
 
   if (isV2) {
     return {
@@ -93,16 +107,14 @@ function normalizeCardForFormat(card, page) {
 
 function createInitialWorkspace(page) {
   const ratio = "9:16";
-  const cards = (page === "v2" ? createV2SampleCards(ratio) : createV1SampleCards(ratio)).map(
-    (c) => normalizeCardForFormat(c, page)
+  const cards = (page === "v2" ? createV2SampleCards(ratio) : createV1SampleCards(ratio)).map((c) =>
+    normalizeCardForFormat(c, page)
   );
   return {
     ratio,
     photoUrl: PRESENT_1_PHOTO_URL,
     photoTransform: DEFAULT_PHOTO_TRANSFORM,
-    isPhotoLocked: false,
     cards,
-    needsAutoFit: true,
   };
 }
 
@@ -116,15 +128,11 @@ function loadWorkspace(page) {
     const cards = Array.isArray(parsed.cards)
       ? parsed.cards.map((c) => normalizeCardForFormat(c, page))
       : fallback.cards;
-    const hasSavedTransform =
-      parsed.photoTransform && typeof parsed.photoTransform.scale === "number";
     return {
       ratio,
       photoUrl: typeof parsed.photoUrl === "string" ? parsed.photoUrl : fallback.photoUrl,
-      photoTransform: hasSavedTransform ? parsed.photoTransform : DEFAULT_PHOTO_TRANSFORM,
-      isPhotoLocked: Boolean(parsed.isPhotoLocked),
+      photoTransform: parsed.photoTransform || DEFAULT_PHOTO_TRANSFORM,
       cards,
-      needsAutoFit: !hasSavedTransform,
     };
   } catch (_err) {
     return fallback;
@@ -133,7 +141,8 @@ function loadWorkspace(page) {
 
 function WorkspaceView({ page, showToast }) {
   const isV2 = page === "v2";
-  const editorPage = isV2 ? "corner" : "slider";
+  const isV3 = page === "v3";
+  const editorPage = isV2 ? "corner" : isV3 ? "p5" : "slider";
   const initialRef = useRef(null);
   if (!initialRef.current) {
     initialRef.current = loadWorkspace(page);
@@ -142,7 +151,7 @@ function WorkspaceView({ page, showToast }) {
   const [ratio, setRatio] = useState(initialRef.current.ratio);
   const [photoUrl, setPhotoUrl] = useState(initialRef.current.photoUrl);
   const [photoTransform, setPhotoTransform] = useState(initialRef.current.photoTransform);
-  const [isPhotoLocked, setIsPhotoLocked] = useState(initialRef.current.isPhotoLocked);
+  const [isPhotoLocked, setIsPhotoLocked] = useState(() => loadPhotoLocked(page));
   const [cards, setCards] = useState(initialRef.current.cards);
   const [selectedCardId, setSelectedCardId] = useState(null);
   const [perspectiveCardId, setPerspectiveCardId] = useState(null);
@@ -153,21 +162,33 @@ function WorkspaceView({ page, showToast }) {
   const [searchResults, setSearchResults] = useState([]);
   const [exportingAction, setExportingAction] = useState("");
 
-  const photoSizeRef = useRef({ width: 0, height: 0 });
-  const needsAutoFitRef = useRef(Boolean(initialRef.current.needsAutoFit));
   const debounceTimerRef = useRef(null);
   const abortRef = useRef(null);
+  const photoNaturalRef = useRef({ width: 0, height: 0 });
+  const needsAutoFitRef = useRef(
+    (initialRef.current.photoTransform?.scale ?? 1) === 1 &&
+    (initialRef.current.photoTransform?.x ?? 0) === 0 &&
+    (initialRef.current.photoTransform?.y ?? 0) === 0
+  );
 
   useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_WORKSPACE_KEYS[page],
-        JSON.stringify({ ratio, photoUrl, photoTransform, isPhotoLocked, cards })
+        JSON.stringify({ ratio, photoUrl, photoTransform, cards })
       );
     } catch (_err) {
       // ignore quota errors
     }
-  }, [page, ratio, photoUrl, photoTransform, isPhotoLocked, cards]);
+  }, [page, ratio, photoUrl, photoTransform, cards]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PHOTO_LOCK_KEYS[page], isPhotoLocked ? "1" : "0");
+    } catch (_err) {
+      // ignore
+    }
+  }, [page, isPhotoLocked]);
 
   useEffect(() => {
     return () => {
@@ -177,70 +198,31 @@ function WorkspaceView({ page, showToast }) {
   }, []);
 
   const handlePhotoLoad = useCallback(
-    (naturalWidth, naturalHeight) => {
-      if (!naturalWidth || !naturalHeight) return;
-      photoSizeRef.current = { width: naturalWidth, height: naturalHeight };
-      if (needsAutoFitRef.current) {
+    (imgW, imgH) => {
+      photoNaturalRef.current = { width: imgW, height: imgH };
+      if (needsAutoFitRef.current && !isPhotoLocked) {
         needsAutoFitRef.current = false;
-        const coverScale = getContainCoverScale(naturalWidth, naturalHeight, ratio);
-        setPhotoTransform({ x: 0, y: 0, scale: coverScale });
+        const fitScale = getContainCoverScale(imgW, imgH, ratio);
+        setPhotoTransform({ x: 0, y: 0, scale: fitScale });
       }
     },
-    [ratio]
+    [ratio, isPhotoLocked]
   );
-
-  const handleChangePhotoTransform = useCallback(
-    (nextTransform) => {
-      if (isPhotoLocked) return;
-      needsAutoFitRef.current = false;
-      const rawScale = Number(nextTransform?.scale);
-      setPhotoTransform({
-        x: clamp(Number(nextTransform?.x ?? 0) || 0, -50, 50),
-        y: clamp(Number(nextTransform?.y ?? 0) || 0, -50, 50),
-        scale: Math.max(0.5, Number.isFinite(rawScale) ? rawScale : 1),
-      });
-    },
-    [isPhotoLocked]
-  );
-
-  const handleResetPhotoTransform = useCallback(() => {
-    if (isPhotoLocked) return;
-    needsAutoFitRef.current = false;
-    const { width, height } = photoSizeRef.current;
-    const coverScale = getContainCoverScale(width, height, ratio);
-    setPhotoTransform({ x: 0, y: 0, scale: coverScale });
-  }, [isPhotoLocked, ratio]);
 
   const handleTogglePhotoLock = useCallback(() => {
     setIsPhotoLocked((prev) => {
       const next = !prev;
-      showToast(next ? "Foto latar dikunci." : "Kunci foto latar dibuka.");
+      showToast(next ? "Foto dikunci." : "Kunci foto dibuka.");
       return next;
     });
   }, [showToast]);
 
-  const applyPresetPhoto = (targetUrl, targetRatio) => {
-    needsAutoFitRef.current = true;
-    if (
-      photoUrl === targetUrl &&
-      photoSizeRef.current.width > 0 &&
-      photoSizeRef.current.height > 0
-    ) {
-      needsAutoFitRef.current = false;
-      setPhotoTransform({
-        x: 0,
-        y: 0,
-        scale: getContainCoverScale(
-          photoSizeRef.current.width,
-          photoSizeRef.current.height,
-          targetRatio
-        ),
-      });
-    } else {
-      setPhotoUrl(targetUrl);
-      setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
-    }
-  };
+  const handleResetPhotoTransform = useCallback(() => {
+    if (isPhotoLocked) return;
+    const { width, height } = photoNaturalRef.current;
+    const fitScale = getContainCoverScale(width, height, ratio);
+    setPhotoTransform({ x: 0, y: 0, scale: fitScale });
+  }, [ratio, isPhotoLocked]);
 
   const handleSelectCard = useCallback((cardId) => {
     setSelectedCardId(cardId);
@@ -276,7 +258,7 @@ function WorkspaceView({ page, showToast }) {
         scaleSquare: card.scaleSquare ?? 0.84,
         cardWidth: card.cardWidth ?? null,
         cardHeight: card.cardHeight ?? null,
-        cardRadius: card.cardRadius ?? 12,
+        cardRadius: card.cardRadius ?? (isV3 ? 0 : 12),
         corners: isV2
           ? createDefaultCorners()
           : {
@@ -288,7 +270,7 @@ function WorkspaceView({ page, showToast }) {
       });
       showToast(`Format dari "${card.title}" disalin.`);
     },
-    [isV2, showToast]
+    [isV2, isV3, showToast]
   );
 
   const handlePasteFormat = useCallback(
@@ -302,9 +284,9 @@ function WorkspaceView({ page, showToast }) {
               {
                 ...c,
                 scaleSquare: copiedFormat.scaleSquare ?? c.scaleSquare ?? 0.84,
-                cardWidth: copiedFormat.cardWidth ?? null,
-                cardHeight: copiedFormat.cardHeight ?? null,
-                cardRadius: copiedFormat.cardRadius ?? 12,
+                cardWidth: copiedFormat.cardWidth ?? c.cardWidth ?? null,
+                cardHeight: copiedFormat.cardHeight ?? c.cardHeight ?? null,
+                cardRadius: copiedFormat.cardRadius ?? c.cardRadius ?? 12,
               },
               page
             );
@@ -316,9 +298,9 @@ function WorkspaceView({ page, showToast }) {
               tiltX: copiedFormat.tiltX,
               tiltY: copiedFormat.tiltY,
               scaleCard: copiedFormat.scaleCard ?? c.scaleCard ?? 1,
-              cardWidth: copiedFormat.cardWidth ?? null,
-              cardHeight: copiedFormat.cardHeight ?? null,
-              cardRadius: copiedFormat.cardRadius ?? 12,
+              cardWidth: copiedFormat.cardWidth ?? c.cardWidth ?? null,
+              cardHeight: copiedFormat.cardHeight ?? c.cardHeight ?? null,
+              cardRadius: copiedFormat.cardRadius ?? c.cardRadius ?? (isV3 ? 0 : 12),
               corners: {
                 tl: { ...copiedFormat.corners.tl },
                 tr: { ...copiedFormat.corners.tr },
@@ -332,10 +314,9 @@ function WorkspaceView({ page, showToast }) {
       );
       showToast("Format diterapkan.");
     },
-    [copiedFormat, isV2, page, showToast]
+    [copiedFormat, isV2, isV3, page, showToast]
   );
 
-  // Scoped Ctrl/Cmd+C and Ctrl/Cmd+V shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -372,39 +353,63 @@ function WorkspaceView({ page, showToast }) {
     if (nextRatio === ratio) return;
     setRatio(nextRatio);
 
-    const { width, height } = photoSizeRef.current;
-    if (width > 0 && height > 0 && !isPhotoLocked) {
-      const nextCoverScale = getContainCoverScale(width, height, nextRatio);
-      setPhotoTransform((prev) =>
-        prev.scale < nextCoverScale ? { ...prev, scale: nextCoverScale } : prev
+    if (!isPhotoLocked && photoNaturalRef.current.width > 0 && photoNaturalRef.current.height > 0) {
+      const fitScale = getContainCoverScale(
+        photoNaturalRef.current.width,
+        photoNaturalRef.current.height,
+        nextRatio
       );
+      setPhotoTransform((prev) => ({
+        ...prev,
+        scale: Math.max(prev.scale ?? 1, fitScale),
+      }));
     }
 
     setCards((prev) =>
       prev.map((card) => {
         const scale = isV2 ? card.scaleSquare ?? 0.84 : card.scaleCard ?? 1;
         const padX = clamp(12 * scale, 10, 30);
-        const padY =
-          nextRatio === "1:1" ? clamp(12 * scale, 10, 30) : clamp(7 * scale, 6, 22);
-        return normalizeCardForFormat(
-          {
-            ...card,
-            x: Math.round(clamp(card.x, padX, 100 - padX) * 10) / 10,
-            y: Math.round(clamp(card.y, padY, 100 - padY) * 10) / 10,
-          },
-          page
-        );
+        const padY = nextRatio === "1:1" ? clamp(12 * scale, 10, 30) : clamp(7 * scale, 6, 22);
+        return {
+          ...card,
+          x: Math.round(clamp(card.x, padX, 100 - padX) * 10) / 10,
+          y: Math.round(clamp(card.y, padY, 100 - padY) * 10) / 10,
+        };
       })
     );
     showToast(`Rasio diubah ke ${nextRatio}.`);
   };
 
   const handleApplyPreset = (presetKey) => {
+    if (presetKey === "present1") {
+      const nextRatio = "9:16";
+      const defaults = (
+        isV2 ? createV2SampleCards(nextRatio) : createV1SampleCards(nextRatio)
+      ).map((c) => normalizeCardForFormat(c, page));
+      setRatio(nextRatio);
+      setCards(defaults);
+      if (!isPhotoLocked) {
+        needsAutoFitRef.current = true;
+        setPhotoUrl(PRESENT_1_PHOTO_URL);
+        setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      }
+      setSelectedCardId(null);
+      setPerspectiveCardId(null);
+      setNewCardIds([]);
+      showToast("Present 1 diterapkan.");
+      return;
+    }
+
     if (presetKey === "present2") {
-      setRatio("9:16");
-      applyPresetPhoto(PRESENT_2_PHOTO_URL, "9:16");
-      const present2Cards = createPresent2Cards().map((c) => normalizeCardForFormat(c, page));
-      setCards(present2Cards);
+      const nextRatio = "9:16";
+      const defaults = createPresent2Cards(page).map((c) => normalizeCardForFormat(c, page));
+      setRatio(nextRatio);
+      setCards(defaults);
+      if (!isPhotoLocked) {
+        needsAutoFitRef.current = true;
+        setPhotoUrl(PRESENT_2_PHOTO_URL);
+        setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      }
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
@@ -413,18 +418,23 @@ function WorkspaceView({ page, showToast }) {
     }
 
     if (presetKey === "present3") {
-      setRatio("1:1");
-      const { width, height } = photoSizeRef.current;
-      if (width > 0 && height > 0) {
-        const nextCoverScale = getContainCoverScale(width, height, "1:1");
-        setPhotoTransform((prev) =>
-          prev.scale < nextCoverScale ? { ...prev, scale: nextCoverScale } : prev
-        );
-      }
+      const nextRatio = "1:1";
       const defaults = (
-        isV2 ? createV2SampleCards("1:1") : createV1SampleCards("1:1")
+        isV2 ? createV2SampleCards(nextRatio) : createV1SampleCards(nextRatio)
       ).map((c) => normalizeCardForFormat(c, page));
+      setRatio(nextRatio);
       setCards(defaults);
+      if (!isPhotoLocked && photoNaturalRef.current.width > 0 && photoNaturalRef.current.height > 0) {
+        const fitScale = getContainCoverScale(
+          photoNaturalRef.current.width,
+          photoNaturalRef.current.height,
+          nextRatio
+        );
+        setPhotoTransform((prev) => ({
+          ...prev,
+          scale: Math.max(prev.scale ?? 1, fitScale),
+        }));
+      }
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
@@ -433,10 +443,15 @@ function WorkspaceView({ page, showToast }) {
     }
 
     if (presetKey === "present4") {
-      setRatio("1:1");
-      applyPresetPhoto(PRESENT_4_PHOTO_URL, "1:1");
-      const present4Cards = createPresent4Cards().map((c) => normalizeCardForFormat(c, page));
-      setCards(present4Cards);
+      const nextRatio = "1:1";
+      const defaults = createPresent4Cards(page).map((c) => normalizeCardForFormat(c, page));
+      setRatio(nextRatio);
+      setCards(defaults);
+      if (!isPhotoLocked) {
+        needsAutoFitRef.current = true;
+        setPhotoUrl(PRESENT_4_PHOTO_URL);
+        setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      }
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
@@ -445,57 +460,20 @@ function WorkspaceView({ page, showToast }) {
     }
 
     if (presetKey === "present5") {
-      setRatio("9:16");
-      applyPresetPhoto(PRESENT_5_PHOTO_URL, "9:16");
-      const present5Cards = createPresent5Cards().map((c) => normalizeCardForFormat(c, page));
-      setCards(present5Cards);
+      const nextRatio = "9:16";
+      const defaults = createPresent5Cards(page).map((c) => normalizeCardForFormat(c, page));
+      setRatio(nextRatio);
+      setCards(defaults);
+      if (!isPhotoLocked) {
+        needsAutoFitRef.current = true;
+        setPhotoUrl(PRESENT_5_PHOTO_URL);
+        setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      }
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
       showToast("Present 5 diterapkan.");
-      return;
     }
-
-    setRatio("9:16");
-    applyPresetPhoto(PRESENT_1_PHOTO_URL, "9:16");
-    const defaults = (
-      isV2 ? createV2SampleCards("9:16") : createV1SampleCards("9:16")
-    ).map((c) => normalizeCardForFormat(c, page));
-    setCards(defaults);
-    setSelectedCardId(null);
-    setPerspectiveCardId(null);
-    setNewCardIds([]);
-    showToast("Present 1 diterapkan.");
-  };
-
-  const handleDownloadLayout = () => {
-    const payload = {
-      page,
-      ratio,
-      exportedAt: new Date().toISOString(),
-      cards: cards.map((c) => ({
-        id: c.id,
-        title: c.title,
-        artist: c.artist,
-        x: c.x,
-        y: c.y,
-        rotation: c.rotation || 0,
-        tiltX: c.tiltX || 0,
-        tiltY: c.tiltY || 0,
-        scaleCard: c.scaleCard ?? 1,
-        scaleSquare: c.scaleSquare ?? 0.84,
-        cardWidth: c.cardWidth ?? null,
-        cardHeight: c.cardHeight ?? null,
-        cardRadius: c.cardRadius ?? 12,
-        corners: c.corners || createDefaultCorners(),
-      })),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const suffix = ratio === "9:16" ? "9x16" : "1x1";
-    downloadBlob(blob, `storymatcha-present-${page}-${suffix}.json`);
-    showToast("Pengaturan peletakan (JSON) berhasil diunduh.");
   };
 
   const handleBlankCards = () => {
@@ -514,23 +492,10 @@ function WorkspaceView({ page, showToast }) {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const dataUrl = String(reader.result);
-      const probe = new Image();
-      probe.onload = () => {
-        photoSizeRef.current = { width: probe.naturalWidth, height: probe.naturalHeight };
-        needsAutoFitRef.current = false;
-        const coverScale = getContainCoverScale(probe.naturalWidth, probe.naturalHeight, ratio);
-        setPhotoUrl(dataUrl);
-        setPhotoTransform({ x: 0, y: 0, scale: coverScale });
-        showToast("Foto latar berhasil dipasang.");
-      };
-      probe.onerror = () => {
-        needsAutoFitRef.current = true;
-        setPhotoUrl(dataUrl);
-        setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
-        showToast("Foto latar berhasil dipasang.");
-      };
-      probe.src = dataUrl;
+      needsAutoFitRef.current = true;
+      setPhotoUrl(String(reader.result));
+      setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
+      showToast("Foto latar berhasil dipasang.");
     };
     reader.readAsDataURL(file);
   };
@@ -640,7 +605,7 @@ function WorkspaceView({ page, showToast }) {
         scaleSquare: 0.84,
         cardWidth: null,
         cardHeight: null,
-        cardRadius: 12,
+        cardRadius: isV3 ? 0 : 12,
         corners: createDefaultCorners(),
       },
       page
@@ -691,7 +656,7 @@ function WorkspaceView({ page, showToast }) {
 
   const handleSetCardScale = useCallback(
     (cardId, nextScale) => {
-      const clamped = Math.round(Math.max(0.5, nextScale) * 100) / 100;
+      const clamped = Math.round(Math.max(0.5, Number(nextScale) || 1) * 100) / 100;
       setCards((prev) =>
         prev.map((c) => {
           if (c.id !== cardId) return c;
@@ -708,16 +673,16 @@ function WorkspaceView({ page, showToast }) {
         if (c.id !== cardId) return c;
         const next = { ...c };
         if ("cardWidth" in patch) {
-          next.cardWidth =
-            patch.cardWidth == null ? null : Math.max(60, Math.round(Number(patch.cardWidth)));
+          const val = Number(patch.cardWidth);
+          next.cardWidth = Number.isFinite(val) && val > 0 ? Math.max(60, Math.round(val)) : null;
         }
         if ("cardHeight" in patch) {
-          next.cardHeight =
-            patch.cardHeight == null ? null : Math.max(44, Math.round(Number(patch.cardHeight)));
+          const val = Number(patch.cardHeight);
+          next.cardHeight = Number.isFinite(val) && val > 0 ? Math.max(44, Math.round(val)) : null;
         }
         if ("cardRadius" in patch) {
-          next.cardRadius =
-            patch.cardRadius == null ? 12 : Math.max(0, Math.round(Number(patch.cardRadius)));
+          const val = Number(patch.cardRadius);
+          next.cardRadius = Number.isFinite(val) && val >= 0 ? Math.round(val) : 0;
         }
         return next;
       })
@@ -737,9 +702,9 @@ function WorkspaceView({ page, showToast }) {
               tiltX: cf.tiltX,
               tiltY: -cf.tiltY,
               scaleCard: cf.scaleCard ?? c.scaleCard ?? 1,
-              cardWidth: cf.cardWidth ?? null,
-              cardHeight: cf.cardHeight ?? null,
-              cardRadius: cf.cardRadius ?? 12,
+              cardWidth: cf.cardWidth ?? c.cardWidth ?? null,
+              cardHeight: cf.cardHeight ?? c.cardHeight ?? null,
+              cardRadius: cf.cardRadius ?? c.cardRadius ?? (isV3 ? 0 : 12),
               corners: {
                 tl: { x: -cf.corners.tr.x, y: cf.corners.tr.y },
                 tr: { x: -cf.corners.tl.x, y: cf.corners.tl.y },
@@ -768,7 +733,7 @@ function WorkspaceView({ page, showToast }) {
             scaleSquare: 0.84,
             cardWidth: null,
             cardHeight: null,
-            cardRadius: 12,
+            cardRadius: isV3 ? 0 : 12,
             corners: createDefaultCorners(),
           }
           : c
@@ -783,6 +748,34 @@ function WorkspaceView({ page, showToast }) {
     if (selectedCardId === cardId) setSelectedCardId(null);
     if (perspectiveCardId === cardId) setPerspectiveCardId(null);
     if (target) showToast(`Kartu "${target.title}" dihapus.`);
+  };
+
+  const handleDownloadLayout = () => {
+    const payload = {
+      version: page,
+      ratio,
+      exportedAt: new Date().toISOString(),
+      cards: cards.map((c) => ({
+        id: c.id,
+        title: c.title,
+        artist: c.artist,
+        x: c.x,
+        y: c.y,
+        rotation: c.rotation || 0,
+        tiltX: c.tiltX || 0,
+        tiltY: c.tiltY || 0,
+        scaleCard: c.scaleCard ?? 1,
+        scaleSquare: c.scaleSquare ?? 0.84,
+        cardWidth: c.cardWidth ?? null,
+        cardHeight: c.cardHeight ?? null,
+        cardRadius: c.cardRadius ?? (isV3 ? 0 : 12),
+        corners: c.corners || createDefaultCorners(),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const suffix = ratio === "9:16" ? "9x16" : "1x1";
+    downloadBlob(blob, `storymatcha-present-${page}-${suffix}.json`);
+    showToast("Pengaturan peletakan berhasil diunduh.");
   };
 
   const handleDownload = async () => {
@@ -824,7 +817,7 @@ function WorkspaceView({ page, showToast }) {
         onApplyPreset={handleApplyPreset}
         onBlankCards={handleBlankCards}
         onDownloadLayout={handleDownloadLayout}
-        onChangePhotoTransform={handleChangePhotoTransform}
+        onChangePhotoTransform={setPhotoTransform}
         onSelectCard={handleSelectCard}
         onTogglePerspective={handleTogglePerspective}
         onExitPerspective={handleExitPerspective}
@@ -848,6 +841,7 @@ function WorkspaceView({ page, showToast }) {
         photoUrl={photoUrl}
         photoTransform={photoTransform}
         isPhotoLocked={isPhotoLocked}
+        onTogglePhotoLock={handleTogglePhotoLock}
         onSearchQueryChange={handleSearchQueryChange}
         onSearchSubmit={handleSearchSubmit}
         onClearSearch={handleClearSearch}
@@ -863,9 +857,8 @@ function WorkspaceView({ page, showToast }) {
         onPasteMirrorFormat={handlePasteMirrorFormat}
         onResetCardTransform={handleResetCardTransform}
         onDeleteCard={handleDeleteCard}
-        onChangePhotoTransform={handleChangePhotoTransform}
+        onChangePhotoTransform={setPhotoTransform}
         onResetPhotoTransform={handleResetPhotoTransform}
-        onTogglePhotoLock={handleTogglePhotoLock}
       />
     </main>
   );
@@ -903,6 +896,9 @@ export default function App() {
       </div>
       <div hidden={activePage !== "v2"}>
         <WorkspaceView page="v2" showToast={showToast} />
+      </div>
+      <div hidden={activePage !== "v3"}>
+        <WorkspaceView page="v3" showToast={showToast} />
       </div>
 
       <footer className="app-footer">

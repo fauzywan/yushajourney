@@ -4,7 +4,7 @@ export function makeSvgDataUrl(svg) {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
-export const PRESENT_1_PHOTO_URL = "/bg2.jpg";
+export const PRESENT_1_PHOTO_URL = "/bg2.png";
 export const PRESENT_2_PHOTO_URL = "/default-bg.jpg";
 export const PRESENT_4_PHOTO_URL = "/present4-bg.jpg";
 export const PRESENT_5_PHOTO_URL = "/present5-bg.jpg";

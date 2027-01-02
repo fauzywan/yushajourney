@@ -9,7 +9,8 @@ function loadImageCorsSafe(src) {
       return;
     }
     const img = new Image();
-    if (!src.startsWith("data:") && !src.startsWith("blob:") && !src.startsWith("/")) {
+    const isSameOrigin = src.startsWith("/") && !src.startsWith("//");
+    if (!src.startsWith("data:") && !isSameOrigin) {
       img.crossOrigin = "anonymous";
     }
     img.onload = () => resolve(img);
@@ -19,7 +20,7 @@ function loadImageCorsSafe(src) {
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
-  const radius = Math.min(r, w / 2, h / 2);
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.arcTo(x + w, y, x + w, y + h, radius);
@@ -144,20 +145,19 @@ function warpCanvasByQuad(srcCanvas, quadCorners) {
   return { canvas: dstCanvas, drawOffsetX: -offsetX, drawOffsetY: -offsetY };
 }
 
-function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, coverImg) {
-  const cardRadius = (card.cardRadius ?? 12) * scale;
-  drawRoundedRect(ctx, 0, 0, cardW, cardH, cardRadius);
+function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, radiusPx, coverImg) {
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, radiusPx);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
 
   const innerLeft = pad;
-  const innerTop = (cardH - coverSize) / 2;
+  const innerTop = Math.max(pad, (cardH - coverSize) / 2);
 
   ctx.save();
-  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, 8 * scale);
+  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, Math.min(8 * scale, radiusPx));
   ctx.clip();
   if (coverImg) {
-    ctx.drawImage(coverImg, innerLeft, innerTop, coverSize, coverSize);
+    drawImageCover(ctx, coverImg, innerLeft, innerTop, coverSize, coverSize);
   } else {
     ctx.fillStyle = "#8C1B16";
     ctx.fillRect(innerLeft, innerTop, coverSize, coverSize);
@@ -181,7 +181,7 @@ function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, c
   ctx.restore();
 
   const textX = innerLeft + coverSize + gap;
-  const textMaxW = Math.max(0, cardW - pad * 2 - coverSize - gap - 2 * scale);
+  const textMaxW = Math.max(20, cardW - pad * 2 - coverSize - gap - 2 * scale);
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
 
@@ -194,6 +194,111 @@ function drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, c
   ctx.fillText(truncateText(ctx, card.artist, textMaxW), textX, innerTop + coverSize * 0.72);
 }
 
+function drawP5CardContents(ctx, card, cardW, cardH, pad, coverSize, gap, scale, radiusPx, coverImg) {
+  const shadowRedX = 4 * scale;
+  const shadowRedY = 4 * scale;
+  const shadowBlkX = 7 * scale;
+  const shadowBlkY = 7 * scale;
+  const borderW = 2.5 * scale;
+  const bodyW = cardW - shadowBlkX;
+  const bodyH = cardH - shadowBlkY;
+  const r = Math.max(0, radiusPx);
+
+  ctx.save();
+  // Hard black outer shadow
+  drawRoundedRect(ctx, shadowBlkX, shadowBlkY, bodyW, bodyH, r);
+  ctx.fillStyle = "#0b0b0c";
+  ctx.fill();
+
+  // Hard Persona 5 crimson shadow
+  drawRoundedRect(ctx, shadowRedX, shadowRedY, bodyW, bodyH, r);
+  ctx.fillStyle = "#e60012";
+  ctx.fill();
+
+  // Main black card body + crisp white border
+  drawRoundedRect(ctx, 0, 0, bodyW, bodyH, r);
+  ctx.fillStyle = "#0b0b0c";
+  ctx.fill();
+  ctx.lineWidth = borderW;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+
+  const innerLeft = pad + 1.5 * scale;
+  const innerTop = Math.max(pad, (bodyH - coverSize) / 2);
+
+  // Crimson offset block behind cover
+  ctx.fillStyle = "#e60012";
+  ctx.fillRect(innerLeft + 2.5 * scale, innerTop + 2.5 * scale, coverSize, coverSize);
+
+  // Sharp album cover
+  ctx.save();
+  drawRoundedRect(ctx, innerLeft, innerTop, coverSize, coverSize, 0);
+  ctx.clip();
+  if (coverImg) {
+    drawImageCover(ctx, coverImg, innerLeft, innerTop, coverSize, coverSize);
+  } else {
+    ctx.fillStyle = "#e60012";
+    ctx.fillRect(innerLeft, innerTop, coverSize, coverSize);
+  }
+
+  // Skewed crimson EQ badge
+  const badgeSize = 13 * scale;
+  const bx = innerLeft + coverSize - badgeSize - 1.5 * scale;
+  const by = innerTop + coverSize - badgeSize - 1.5 * scale;
+  ctx.fillStyle = "#e60012";
+  ctx.fillRect(bx, by, badgeSize, badgeSize);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.1 * scale;
+  ctx.strokeRect(bx, by, badgeSize, badgeSize);
+
+  ctx.fillStyle = "#ffffff";
+  const barW = 1.7 * scale;
+  const barHeights = [4.5 * scale, 8 * scale, 5.5 * scale];
+  barHeights.forEach((bh, idx) => {
+    const barX = bx + 3 * scale + idx * 2.6 * scale;
+    const barY = by + badgeSize - 2.4 * scale - bh;
+    ctx.fillRect(barX, barY, barW, bh);
+  });
+  ctx.restore();
+
+  // White border on cover
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.8 * scale;
+  ctx.strokeRect(innerLeft, innerTop, coverSize, coverSize);
+
+  // Uppercase bold white title + slanted red artist label
+  const textX = innerLeft + coverSize + gap;
+  const textMaxW = Math.max(20, bodyW - innerLeft - coverSize - gap - pad - 2 * scale);
+  const titleText = truncateText(ctx, String(card.title || "").toUpperCase(), textMaxW);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `900 ${Math.round(12.5 * scale)}px Inter, Arial, sans-serif`;
+  ctx.fillText(titleText, textX, innerTop + coverSize * 0.31);
+
+  const artistFont = `800 ${Math.round(9.5 * scale)}px Inter, Arial, sans-serif`;
+  ctx.font = artistFont;
+  const artistText = truncateText(ctx, String(card.artist || "").toUpperCase(), textMaxW - 8 * scale);
+  const artistW = ctx.measureText(artistText).width;
+  const pillPadX = 5 * scale;
+  const pillH = 14.5 * scale;
+  const pillY = innerTop + coverSize * 0.69 - pillH / 2;
+
+  ctx.save();
+  ctx.translate(textX, pillY);
+  ctx.transform(1, 0, -0.18, 1, 0, 0);
+  ctx.fillStyle = "#e60012";
+  ctx.fillRect(0, 0, Math.min(textMaxW, artistW + pillPadX * 2), pillH);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(artistText, pillPadX, pillH / 2 + 0.5 * scale);
+  ctx.restore();
+
+  ctx.restore();
+}
+
 export async function renderExportPngBlob({
   ratio,
   photoUrl,
@@ -202,6 +307,7 @@ export async function renderExportPngBlob({
   editorPage = "slider",
 }) {
   const isV2 = editorPage === "corner";
+  const isP5 = editorPage === "p5";
   const width = 1080;
   const height = ratio === "9:16" ? 1920 : 1080;
   const scale = width / REF_STAGE_WIDTH;
@@ -220,19 +326,22 @@ export async function renderExportPngBlob({
 
   if (photoUrl) {
     const photo = await loadImageCorsSafe(photoUrl);
-    if (photo && photo.width > 0 && photo.height > 0) {
+    if (photo) {
+      // Match CSS object-fit: contain + translate(x%, y%) scale(s)
       const imgRatio = photo.width / photo.height;
       const boxRatio = width / height;
       let drawW = width;
       let drawH = height;
       if (imgRatio > boxRatio) {
+        drawW = width;
         drawH = width / imgRatio;
       } else {
+        drawH = height;
         drawW = height * imgRatio;
       }
-      const pScale = Math.max(0.5, Number(photoTransform?.scale ?? 1) || 1);
-      const px = ((Number(photoTransform?.x ?? 0) || 0) / 100) * width;
-      const py = ((Number(photoTransform?.y ?? 0) || 0) / 100) * height;
+      const pScale = Math.max(0.5, photoTransform?.scale ?? 1);
+      const px = ((photoTransform?.x ?? 0) / 100) * width;
+      const py = ((photoTransform?.y ?? 0) / 100) * height;
       ctx.save();
       ctx.translate(width / 2 + px, height / 2 + py);
       ctx.scale(pScale, pScale);
@@ -250,11 +359,11 @@ export async function renderExportPngBlob({
     }
 
     if (isV2) {
-      const cardScale = card.scaleSquare ?? 0.84;
+      const cardScale = Math.max(0.5, card.scaleSquare ?? 0.84);
       const s = scale * cardScale;
-      const boxW = (card.cardWidth ?? 108) * s;
-      const boxH = (card.cardHeight ?? card.cardWidth ?? 108) * s;
-      const boxRadius = (card.cardRadius ?? 12) * s;
+      const boxSize = card.cardWidth ? card.cardWidth * s : 108 * s;
+      const boxH = card.cardHeight ? card.cardHeight * s : boxSize;
+      const radiusPx = typeof card.cardRadius === "number" ? card.cardRadius * s : 12 * s;
       const titleGap = 6 * s;
       const titleSize = 11.5 * s;
       const artistSize = 9.5 * s;
@@ -264,25 +373,23 @@ export async function renderExportPngBlob({
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Cover with shadow
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
       ctx.shadowBlur = 18 * (s / 2.5);
       ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, boxRadius);
+      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxH, radiusPx);
       ctx.fillStyle = "#1c1818";
       ctx.fill();
       ctx.restore();
 
       ctx.save();
-      drawRoundedRect(ctx, -boxW / 2, topY, boxW, boxH, boxRadius);
+      drawRoundedRect(ctx, -boxSize / 2, topY, boxSize, boxH, radiusPx);
       ctx.clip();
       if (coverImg) {
-        drawImageCover(ctx, coverImg, -boxW / 2, topY, boxW, boxH);
+        drawImageCover(ctx, coverImg, -boxSize / 2, topY, boxSize, boxH);
       }
       ctx.restore();
 
-      // Title & artist centered below cover
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
@@ -291,12 +398,12 @@ export async function renderExportPngBlob({
 
       ctx.fillStyle = "#ffffff";
       ctx.font = `700 ${Math.max(10, Math.round(titleSize))}px Inter, Arial, sans-serif`;
-      ctx.fillText(truncateText(ctx, card.title, boxW + 8 * s), 0, topY + boxH + titleGap);
+      ctx.fillText(truncateText(ctx, card.title, boxSize + 8 * s), 0, topY + boxH + titleGap);
 
       ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
       ctx.font = `500 ${Math.max(9, Math.round(artistSize))}px Inter, Arial, sans-serif`;
       ctx.fillText(
-        truncateText(ctx, card.artist, boxW + 8 * s),
+        truncateText(ctx, card.artist, boxSize + 8 * s),
         0,
         topY + boxH + titleGap + titleSize + 2 * s
       );
@@ -305,48 +412,65 @@ export async function renderExportPngBlob({
       continue;
     }
 
-    // v1 card export
-    const cardScale = card.scaleCard ?? 1;
+    // v1 & v3 (Persona 5) card export
+    const cardScale = Math.max(0.5, card.scaleCard ?? 1);
     const s = scale * cardScale;
-    const pad = 7 * s;
-    const coverSize = 44 * s;
-    const gap = 8 * s;
-    const minCardW = 152 * s;
-    const maxCardW = 228 * s;
+    const pad = isP5 ? 7.5 * s : 7 * s;
+    const coverSize = isP5 ? 44 * s : 44 * s;
+    const gap = isP5 ? 10 * s : 8 * s;
+    const minCardW = isP5 ? 162 * s : 152 * s;
+    const maxCardW = isP5 ? 242 * s : 228 * s;
+    const shadowPad = isP5 ? 7 * s : 0;
     const maxTextW = maxCardW - pad * 2 - coverSize - gap - 4 * s;
 
-    ctx.font = `700 ${Math.round(13 * s)}px Inter, Arial, sans-serif`;
-    const titleW = ctx.measureText(card.title || "").width;
-    ctx.font = `500 ${Math.round(10.5 * s)}px Inter, Arial, sans-serif`;
-    const artistW = ctx.measureText(card.artist || "").width;
+    ctx.font = isP5
+      ? `900 ${Math.round(12.5 * s)}px Inter, Arial, sans-serif`
+      : `700 ${Math.round(13 * s)}px Inter, Arial, sans-serif`;
+    const titleW = ctx.measureText(isP5 ? String(card.title || "").toUpperCase() : card.title || "").width;
+    ctx.font = isP5
+      ? `800 ${Math.round(9.5 * s)}px Inter, Arial, sans-serif`
+      : `500 ${Math.round(10.5 * s)}px Inter, Arial, sans-serif`;
+    const artistW = ctx.measureText(
+      isP5 ? String(card.artist || "").toUpperCase() : card.artist || ""
+    ).width;
 
-    const neededTextW = Math.min(maxTextW, Math.max(titleW, artistW));
-    const cardW =
-      card.cardWidth != null
-        ? Math.ceil(card.cardWidth * s)
-        : Math.ceil(
-          Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 6 * s))
-        );
-    const cardH =
-      card.cardHeight != null
-        ? Math.ceil(card.cardHeight * s)
-        : Math.ceil(pad * 2 + coverSize);
-    const cardRadius = (card.cardRadius ?? 12) * s;
+    const neededTextW = Math.min(maxTextW, Math.max(titleW, artistW + (isP5 ? 12 * s : 0)));
+    const autoW = Math.ceil(
+      Math.max(minCardW, Math.min(maxCardW, pad * 2 + coverSize + gap + neededTextW + 8 * s))
+    );
+    const autoH = Math.ceil(pad * 2 + coverSize);
+
+    const baseCardW = card.cardWidth ? Math.ceil(card.cardWidth * s) : autoW;
+    const baseCardH = card.cardHeight ? Math.ceil(card.cardHeight * s) : autoH;
+    const cardW = baseCardW + Math.ceil(shadowPad);
+    const cardH = baseCardH + Math.ceil(shadowPad);
+    const radiusPx =
+      typeof card.cardRadius === "number" ? card.cardRadius * s : isP5 ? 0 : 12 * s;
 
     const tiltX = card.tiltX || 0;
     const tiltY = card.tiltY || 0;
     const rotZ = card.rotation || 0;
     const useCornerWarp = hasCustomCorners(card.corners);
 
+    const drawCardFn = isP5 ? drawP5CardContents : drawCardContents;
+
     if (useCornerWarp) {
       const offscreen = document.createElement("canvas");
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+      if (isP5) {
+        octx.save();
+        octx.translate(4 * s, 0);
+        octx.transform(1, 0, -0.11, 1, 0, 0);
+        drawCardFn(octx, card, cardW - 6 * s, cardH, pad, coverSize, gap, s, radiusPx, coverImg);
+        octx.restore();
+      } else {
+        drawCardFn(octx, card, cardW, cardH, pad, coverSize, gap, s, radiusPx, coverImg);
+      }
 
-      const hw = cardW / 2;
-      const hh = cardH / 2;
+      const hw = baseCardW / 2;
+      const hh = baseCardH / 2;
       const c = card.corners;
       const radZ = (rotZ * Math.PI) / 180;
       const cosZ = Math.cos(radZ);
@@ -363,9 +487,11 @@ export async function renderExportPngBlob({
       ];
       const warped = warpCanvasByQuad(offscreen, quad);
       ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (s / 2.5);
-      ctx.shadowOffsetY = 6 * (s / 2.5);
+      if (!isP5) {
+        ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
+        ctx.shadowBlur = 18 * (s / 2.5);
+        ctx.shadowOffsetY = 6 * (s / 2.5);
+      }
       ctx.drawImage(warped.canvas, cx + warped.drawOffsetX, cy + warped.drawOffsetY);
       ctx.restore();
     } else if (tiltX !== 0 || tiltY !== 0) {
@@ -373,10 +499,10 @@ export async function renderExportPngBlob({
       offscreen.width = cardW;
       offscreen.height = cardH;
       const octx = offscreen.getContext("2d");
-      drawCardContents(octx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+      drawCardFn(octx, card, cardW, cardH, pad, coverSize, gap, s, radiusPx, coverImg);
 
-      const hw = cardW / 2;
-      const hh = cardH / 2;
+      const hw = baseCardW / 2;
+      const hh = baseCardH / 2;
       const pDist = 600 * s;
       const quad = [
         project3DPoint(-hw, -hh, tiltX, tiltY, rotZ, pDist),
@@ -386,27 +512,35 @@ export async function renderExportPngBlob({
       ];
       const warped = warpCanvasByQuad(offscreen, quad);
       ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (s / 2.5);
-      ctx.shadowOffsetY = 6 * (s / 2.5);
+      if (!isP5) {
+        ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
+        ctx.shadowBlur = 18 * (s / 2.5);
+        ctx.shadowOffsetY = 6 * (s / 2.5);
+      }
       ctx.drawImage(warped.canvas, cx + warped.drawOffsetX, cy + warped.drawOffsetY);
       ctx.restore();
     } else {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((rotZ * Math.PI) / 180);
-      ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
-      ctx.shadowBlur = 18 * (s / 2.5);
-      ctx.shadowOffsetY = 6 * (s / 2.5);
-      drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, cardRadius);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
+      if (isP5) {
+        ctx.transform(1, 0, -0.11, 1, 0, 0);
+        ctx.translate(-baseCardW / 2, -baseCardH / 2);
+        drawP5CardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, radiusPx, coverImg);
+      } else {
+        ctx.shadowColor = "rgba(0, 0, 0, 0.24)";
+        ctx.shadowBlur = 18 * (s / 2.5);
+        ctx.shadowOffsetY = 6 * (s / 2.5);
+        drawRoundedRect(ctx, -baseCardW / 2, -baseCardH / 2, baseCardW, baseCardH, radiusPx);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
 
-      ctx.shadowColor = "transparent";
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.translate(-cardW / 2, -cardH / 2);
-      drawCardContents(ctx, card, cardW, cardH, pad, coverSize, gap, s, coverImg);
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.translate(-baseCardW / 2, -baseCardH / 2);
+        drawCardContents(ctx, card, baseCardW, baseCardH, pad, coverSize, gap, s, radiusPx, coverImg);
+      }
       ctx.restore();
     }
   }
