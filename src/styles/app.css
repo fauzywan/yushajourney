@@ -78,6 +78,12 @@ body {
   gap: 12px;
 }
 
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .brand-title {
   margin: 0;
   font-family: var(--font-display);
@@ -140,6 +146,10 @@ body {
 .app-header .seg-btn.is-active {
   background: #ffffff;
   color: var(--primary);
+}
+
+.header-lang-toggle .seg-btn {
+  padding: 7px 10px;
 }
 
 /* Buttons */
@@ -856,7 +866,7 @@ body {
 }
 
 .export-bar-bg {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
 }
 
 /* Panels */
@@ -1189,15 +1199,24 @@ body {
 @media (max-width: 520px) {
   .header-inner {
     padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .header-controls {
+    gap: 6px;
   }
 
   .seg-btn {
-    padding: 7px 12px;
+    padding: 7px 10px;
     font-size: 12px;
   }
 
+  .header-lang-toggle .seg-btn {
+    padding: 7px 8px;
+  }
+
   .export-bar-bg {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
     gap: 6px;
   }
 

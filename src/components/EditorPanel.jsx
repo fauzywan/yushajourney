@@ -4,6 +4,7 @@ import { makeCoverFallback } from "../utils/artwork.js";
 
 export default function EditorPanel({
   activePage,
+  t,
   cards,
   selectedCardId,
   isPerspectiveActive,
@@ -13,7 +14,8 @@ export default function EditorPanel({
   searchResults,
   photoUrl,
   photoTransform,
-  isPhotoLocked = false,
+  isPhotoLocked,
+  onTogglePhotoLock,
   onSearchQueryChange,
   onSearchSubmit,
   onClearSearch,
@@ -31,30 +33,22 @@ export default function EditorPanel({
   onDeleteCard,
   onChangePhotoTransform,
   onResetPhotoTransform,
-  onTogglePhotoLock,
 }) {
   const searchInputRef = useRef(null);
   const isV2 = activePage === "v2";
   const selectedCard = cards.find((c) => c.id === selectedCardId) || null;
   const photoScalePct = Math.round((photoTransform.scale ?? 1) * 100);
-  const photoScaleSliderMax = Math.max(300, Math.ceil(photoScalePct / 50) * 50);
-
+  const photoScaleSliderMax = Math.max(250, photoScalePct + 50);
   const scalePct = selectedCard
     ? Math.round((isV2 ? selectedCard.scaleSquare ?? 0.84 : selectedCard.scaleCard ?? 1) * 100)
     : 100;
-  const cardScaleSliderMax = Math.max(250, Math.ceil(scalePct / 50) * 50);
-
-  const defaultWidth = isV2 ? 108 : 190;
-  const defaultHeight = isV2 ? 108 : 58;
-  const cardWidthVal = selectedCard?.cardWidth ?? defaultWidth;
-  const cardHeightVal = selectedCard?.cardHeight ?? defaultHeight;
-  const cardRadiusVal = selectedCard?.cardRadius ?? 12;
+  const cardScaleSliderMax = Math.max(200, scalePct + 50);
 
   return (
-    <aside className="editor-column" aria-label="Cari dan atur kartu lagu">
+    <aside className="editor-column" aria-label={t.editorAsideLabel}>
       <section className="panel-card search-panel">
         <div className="panel-head">
-          <h2>Pencarian</h2>
+          <h2>{t.searchHeading}</h2>
           <span className="muted-note">
             {cards.length}/{MAX_CARDS}
           </span>
@@ -69,21 +63,21 @@ export default function EditorPanel({
           }}
         >
           <label className="sr-only" htmlFor={`searchInput-${activePage}`}>
-            Cari judul atau artis
+            {t.searchLabel}
           </label>
           <input
             ref={searchInputRef}
             id={`searchInput-${activePage}`}
             type="search"
             className="input-field"
-            placeholder="Cari judul atau artis..."
+            placeholder={t.searchPlaceholder}
             autoComplete="off"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
           />
           <div className="button-row">
             <button type="submit" className="btn btn-primary btn-sm">
-              Cari
+              {t.searchBtn}
             </button>
             {searchQuery.length > 0 && (
               <button
@@ -94,16 +88,7 @@ export default function EditorPanel({
                   searchInputRef.current?.focus();
                 }}
               >
-                Bersihkan
-              </button>
-            )}
-            {selectedCardId && (
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => onSelectCard(null)}
-              >
-                Batal Pilih
+                {t.clearBtn}
               </button>
             )}
           </div>
@@ -116,7 +101,7 @@ export default function EditorPanel({
         )}
 
         {searchResults.length > 0 && (
-          <ul className="search-results" aria-label="Hasil pencarian">
+          <ul className="search-results" aria-label={t.searchResultsLabel}>
             {searchResults.map((track) => (
               <li
                 key={track.trackId || `${track.trackName}-${track.artistName}`}
@@ -125,12 +110,12 @@ export default function EditorPanel({
                 <img
                   className="result-cover"
                   src={track.artworkUrl100 || makeCoverFallback(track.trackName)}
-                  alt={track.trackName || "Sampul"}
+                  alt={track.trackName || t.coverAlt}
                   loading="lazy"
                 />
                 <div className="result-meta">
-                  <p className="result-title">{track.trackName || "Tanpa judul"}</p>
-                  <p className="result-artist">{track.artistName || "Artis tidak diketahui"}</p>
+                  <p className="result-title">{track.trackName || t.untitled}</p>
+                  <p className="result-artist">{track.artistName || t.unknownArtist}</p>
                 </div>
                 <button
                   type="button"
@@ -138,7 +123,7 @@ export default function EditorPanel({
                   disabled={!selectedCardId && cards.length >= MAX_CARDS}
                   onClick={() => onAddTrack(track)}
                 >
-                  {selectedCardId ? "Ganti" : "Tambah"}
+                  {selectedCardId ? t.replaceBtn : t.addBtn}
                 </button>
               </li>
             ))}
@@ -148,7 +133,7 @@ export default function EditorPanel({
 
       <section className="panel-card cards-panel">
         <div className="panel-head">
-          <h2>Kartu</h2>
+          <h2>{t.cardHeading}</h2>
           <div className="button-row">
             <button
               type="button"
@@ -156,7 +141,7 @@ export default function EditorPanel({
               disabled={!selectedCard}
               onClick={() => selectedCard && onResetCardTransform(selectedCard.id)}
             >
-              Reset
+              {t.resetBtn}
             </button>
             <button
               type="button"
@@ -164,17 +149,17 @@ export default function EditorPanel({
               disabled={!selectedCard}
               onClick={() => selectedCard && onDeleteCard(selectedCard.id)}
             >
-              Hapus
+              {t.deleteBtn}
             </button>
           </div>
         </div>
 
         {!selectedCard ? (
-          <p className="muted-note">
-            Pilih kartu di kanvas untuk mengatur posisi, ukuran{isV2 ? "" : ", rotasi, dan perspektif"}.
-          </p>
+          <p className="muted-note">{isV2 ? t.emptyCardHintV2 : t.emptyCardHint}</p>
         ) : (
-          <div className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}>
+          <div
+            className={`card-editor-item is-selected${isPerspectiveActive ? " is-perspective" : ""}`}
+          >
             <div className="card-editor-top">
               <img
                 className="card-editor-cover"
@@ -191,20 +176,19 @@ export default function EditorPanel({
               <button
                 type="button"
                 className="btn btn-outline btn-xs"
-                aria-label="Tutup pengaturan kartu"
                 onClick={() => onSelectCard(null)}
               >
-                ×
+                {t.deselectBtn}
               </button>
             </div>
 
             <div className="slider-group">
               <div className="slider-row">
-                <span className="slider-label">Posisi X (%)</span>
+                <span className="slider-label">{t.posX}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider posisi X ${selectedCard.title}`}
+                  aria-label={`${t.posX} ${selectedCard.title}`}
                   min={0}
                   max={100}
                   step={0.5}
@@ -214,7 +198,7 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka posisi X ${selectedCard.title}`}
+                  aria-label={`${t.posX} ${selectedCard.title}`}
                   min={0}
                   max={100}
                   step={0.5}
@@ -230,11 +214,11 @@ export default function EditorPanel({
               </div>
 
               <div className="slider-row">
-                <span className="slider-label">Posisi Y (%)</span>
+                <span className="slider-label">{t.posY}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider posisi Y ${selectedCard.title}`}
+                  aria-label={`${t.posY} ${selectedCard.title}`}
                   min={0}
                   max={100}
                   step={0.5}
@@ -244,7 +228,7 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka posisi Y ${selectedCard.title}`}
+                  aria-label={`${t.posY} ${selectedCard.title}`}
                   min={0}
                   max={100}
                   step={0.5}
@@ -261,11 +245,11 @@ export default function EditorPanel({
 
               {!isV2 && (
                 <div className="slider-row">
-                  <span className="slider-label">Rotasi</span>
+                  <span className="slider-label">{t.rotation}</span>
                   <input
                     type="range"
                     className="range-slider"
-                    aria-label={`Slider rotasi ${selectedCard.title}`}
+                    aria-label={`${t.rotation} ${selectedCard.title}`}
                     min={-45}
                     max={45}
                     step={0.5}
@@ -275,7 +259,7 @@ export default function EditorPanel({
                   <input
                     type="number"
                     className="input-field num-input"
-                    aria-label={`Angka rotasi ${selectedCard.title}`}
+                    aria-label={`${t.rotation} ${selectedCard.title}`}
                     min={-45}
                     max={45}
                     step={0.5}
@@ -286,11 +270,11 @@ export default function EditorPanel({
               )}
 
               <div className="slider-row">
-                <span className="slider-label">Ukuran (%)</span>
+                <span className="slider-label">{t.cardScale}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider ukuran ${selectedCard.title}`}
+                  aria-label={`${t.cardScale} ${selectedCard.title}`}
                   min={50}
                   max={cardScaleSliderMax}
                   step={1}
@@ -300,7 +284,7 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka ukuran ${selectedCard.title}`}
+                  aria-label={`${t.cardScale} ${selectedCard.title}`}
                   min={50}
                   step={1}
                   value={scalePct}
@@ -311,15 +295,15 @@ export default function EditorPanel({
               </div>
 
               <div className="slider-row">
-                <span className="slider-label">Lebar (px)</span>
+                <span className="slider-label">{t.cardWidth}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider lebar ${selectedCard.title}`}
+                  aria-label={`${t.cardWidth} ${selectedCard.title}`}
                   min={60}
-                  max={Math.max(360, cardWidthVal)}
+                  max={360}
                   step={1}
-                  value={cardWidthVal}
+                  value={selectedCard.cardWidth ?? 180}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, { cardWidth: Number(e.target.value) })
                   }
@@ -327,28 +311,29 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka lebar ${selectedCard.title}`}
+                  aria-label={`${t.cardWidth} ${selectedCard.title}`}
                   min={60}
                   step={1}
-                  value={cardWidthVal}
+                  placeholder={t.autoPlaceholder}
+                  value={selectedCard.cardWidth ?? ""}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, {
-                      cardWidth: Math.max(60, Number(e.target.value) || defaultWidth),
+                      cardWidth: e.target.value === "" ? null : Number(e.target.value),
                     })
                   }
                 />
               </div>
 
               <div className="slider-row">
-                <span className="slider-label">Panjang (px)</span>
+                <span className="slider-label">{t.cardHeight}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider panjang ${selectedCard.title}`}
+                  aria-label={`${t.cardHeight} ${selectedCard.title}`}
                   min={44}
-                  max={Math.max(240, cardHeightVal)}
+                  max={360}
                   step={1}
-                  value={cardHeightVal}
+                  value={selectedCard.cardHeight ?? (isV2 ? 108 : 58)}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, { cardHeight: Number(e.target.value) })
                   }
@@ -356,28 +341,29 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka panjang ${selectedCard.title}`}
+                  aria-label={`${t.cardHeight} ${selectedCard.title}`}
                   min={44}
                   step={1}
-                  value={cardHeightVal}
+                  placeholder={t.autoPlaceholder}
+                  value={selectedCard.cardHeight ?? ""}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, {
-                      cardHeight: Math.max(44, Number(e.target.value) || defaultHeight),
+                      cardHeight: e.target.value === "" ? null : Number(e.target.value),
                     })
                   }
                 />
               </div>
 
               <div className="slider-row">
-                <span className="slider-label">Rounded (px)</span>
+                <span className="slider-label">{t.cardRadius}</span>
                 <input
                   type="range"
                   className="range-slider"
-                  aria-label={`Slider rounded ${selectedCard.title}`}
+                  aria-label={`${t.cardRadius} ${selectedCard.title}`}
                   min={0}
-                  max={Math.max(60, cardRadiusVal)}
+                  max={60}
                   step={1}
-                  value={cardRadiusVal}
+                  value={selectedCard.cardRadius ?? 12}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, { cardRadius: Number(e.target.value) })
                   }
@@ -385,10 +371,10 @@ export default function EditorPanel({
                 <input
                   type="number"
                   className="input-field num-input"
-                  aria-label={`Angka rounded ${selectedCard.title}`}
+                  aria-label={`${t.cardRadius} ${selectedCard.title}`}
                   min={0}
                   step={1}
-                  value={cardRadiusVal}
+                  value={selectedCard.cardRadius ?? 12}
                   onChange={(e) =>
                     onSetCardStyle(selectedCard.id, {
                       cardRadius: Math.max(0, Number(e.target.value) || 0),
@@ -406,12 +392,10 @@ export default function EditorPanel({
                   aria-pressed={isPerspectiveActive}
                   onClick={() => onTogglePerspective(selectedCard.id)}
                 >
-                  {isPerspectiveActive ? "Keluar Perspektif" : "Perspektif"}
+                  {isPerspectiveActive ? t.exitPerspectiveBtn : t.perspectiveBtn}
                 </button>
                 <p className="muted-note perspective-hint">
-                  {isPerspectiveActive
-                    ? "Mode perspektif aktif. Geser tiap sudut bebas, atau klik area kosong kanvas untuk keluar."
-                    : "Tekan dua kali pada kartu untuk mengatur perspektif."}
+                  {isPerspectiveActive ? t.perspectiveHintActive : t.perspectiveHintIdle}
                 </p>
               </div>
             )}
@@ -422,7 +406,7 @@ export default function EditorPanel({
                 className="btn btn-secondary btn-xs"
                 onClick={() => onCopyFormat(selectedCard)}
               >
-                Salin Format
+                {t.copyFormat}
               </button>
               <button
                 type="button"
@@ -430,7 +414,7 @@ export default function EditorPanel({
                 disabled={!hasCopiedFormat}
                 onClick={() => onPasteFormat(selectedCard.id)}
               >
-                Tempel Format
+                {t.pasteFormat}
               </button>
               {!isV2 && (
                 <button
@@ -439,7 +423,7 @@ export default function EditorPanel({
                   disabled={!hasCopiedFormat}
                   onClick={() => onPasteMirrorFormat(selectedCard.id)}
                 >
-                  Tempel Mirror
+                  {t.pasteMirror}
                 </button>
               )}
             </div>
@@ -449,7 +433,7 @@ export default function EditorPanel({
 
       <section className="panel-card photo-transform-card">
         <div className="panel-head">
-          <h2>Atur Foto</h2>
+          <h2>{t.photoHeading}</h2>
           <div className="button-row">
             <button
               type="button"
@@ -458,7 +442,7 @@ export default function EditorPanel({
               disabled={!photoUrl}
               onClick={onTogglePhotoLock}
             >
-              {isPhotoLocked ? "Buka Kunci" : "Kunci Foto"}
+              {isPhotoLocked ? t.unlockPhoto : t.lockPhoto}
             </button>
             <button
               type="button"
@@ -466,7 +450,7 @@ export default function EditorPanel({
               disabled={!photoUrl || isPhotoLocked}
               onClick={onResetPhotoTransform}
             >
-              Reset Foto
+              {t.resetPhoto}
             </button>
           </div>
         </div>
@@ -474,7 +458,7 @@ export default function EditorPanel({
         <div className="slider-group">
           <div className="slider-row">
             <label className="slider-label" htmlFor={`photoScaleRange-${activePage}`}>
-              Ukuran Foto
+              {t.photoScale}
             </label>
             <input
               id={`photoScaleRange-${activePage}`}
@@ -495,7 +479,7 @@ export default function EditorPanel({
             <input
               type="number"
               className="input-field num-input"
-              aria-label="Ukuran foto persen"
+              aria-label={t.photoScaleAria}
               min={50}
               step={5}
               disabled={!photoUrl || isPhotoLocked}
@@ -511,7 +495,7 @@ export default function EditorPanel({
 
           <div className="slider-row">
             <label className="slider-label" htmlFor={`photoXRange-${activePage}`}>
-              Posisi X
+              {t.photoX}
             </label>
             <input
               id={`photoXRange-${activePage}`}
@@ -532,7 +516,7 @@ export default function EditorPanel({
             <input
               type="number"
               className="input-field num-input"
-              aria-label="Posisi X foto"
+              aria-label={t.photoXAria}
               min={-50}
               max={50}
               step={1}
@@ -549,7 +533,7 @@ export default function EditorPanel({
 
           <div className="slider-row">
             <label className="slider-label" htmlFor={`photoYRange-${activePage}`}>
-              Posisi Y
+              {t.photoY}
             </label>
             <input
               id={`photoYRange-${activePage}`}
@@ -570,7 +554,7 @@ export default function EditorPanel({
             <input
               type="number"
               className="input-field num-input"
-              aria-label="Posisi Y foto"
+              aria-label={t.photoYAria}
               min={-50}
               max={50}
               step={1}

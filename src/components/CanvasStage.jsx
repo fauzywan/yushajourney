@@ -12,6 +12,7 @@ function getPointerDistance(points) {
 
 export default function CanvasStage({
   activePage,
+  t,
   ratio,
   photoUrl,
   photoTransform,
@@ -26,7 +27,7 @@ export default function CanvasStage({
   onPhotoLoad,
   onApplyPreset,
   onBlankCards,
-  onDownloadLayout,
+  // onDownloadLayout,
   onChangePhotoTransform,
   onSelectCard,
   onTogglePerspective,
@@ -422,7 +423,7 @@ export default function CanvasStage({
   const isAnyPerspectiveActive = !isV2 && Boolean(perspectiveCardId);
 
   return (
-    <section className="stage-column" aria-label="Pratinjau kanvas">
+    <section className="stage-column" aria-label={t.canvasPreviewLabel}>
       <input
         ref={fileInputRef}
         type="file"
@@ -432,7 +433,7 @@ export default function CanvasStage({
       />
 
       <div className="stage-toolbar stage-toolbar-center">
-        <div className="segmented ratio-group" role="group" aria-label="Pilih rasio kanvas">
+        <div className="segmented ratio-group" role="group" aria-label={t.ratioToggleLabel}>
           <button
             type="button"
             className={`seg-btn${is916 ? " is-active" : ""}`}
@@ -462,7 +463,7 @@ export default function CanvasStage({
                 : " is-photo-draggable"
             }`}
           tabIndex={0}
-          aria-label="Area kanvas foto dan kartu lagu"
+          aria-label={t.canvasAreaLabel}
           onClick={(e) => {
             if (
               canClickStageToUpload &&
@@ -483,7 +484,7 @@ export default function CanvasStage({
             <img
               className="stage-photo"
               src={photoUrl}
-              alt="Foto latar kanvas"
+              alt={t.photoAlt}
               onLoad={(e) => {
                 if (onPhotoLoad) {
                   onPhotoLoad(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
@@ -500,7 +501,7 @@ export default function CanvasStage({
               <div className="empty-icon" aria-hidden="true">
                 +
               </div>
-              <p className="empty-title">Unggah Foto</p>
+              <p className="empty-title">{t.uploadPhoto}</p>
             </div>
           )}
 
@@ -654,7 +655,7 @@ export default function CanvasStage({
                           <img
                             className="song-card-square-cover"
                             src={card.coverUrl}
-                            alt={`Sampul ${card.title}`}
+                            alt={`${t.coverAlt} ${card.title}`}
                             crossOrigin="anonymous"
                             draggable={false}
                             onError={(e) => {
@@ -671,7 +672,7 @@ export default function CanvasStage({
                           <img
                             className="song-card-p5-cover"
                             src={card.coverUrl}
-                            alt={`Sampul ${card.title}`}
+                            alt={`${t.coverAlt} ${card.title}`}
                             crossOrigin="anonymous"
                             draggable={false}
                             onError={(e) => {
@@ -695,7 +696,7 @@ export default function CanvasStage({
                           <img
                             className="song-card-cover"
                             src={card.coverUrl}
-                            alt={`Sampul ${card.title}`}
+                            alt={`${t.coverAlt} ${card.title}`}
                             crossOrigin="anonymous"
                             draggable={false}
                             onError={(e) => {
@@ -721,8 +722,8 @@ export default function CanvasStage({
                       type="button"
                       className="song-card-delete"
                       style={deleteBtnStyle}
-                      title="Hapus kartu"
-                      aria-label={`Hapus ${card.title}`}
+                      title={t.deleteCardTitle}
+                      aria-label={t.deleteCardAria(card.title)}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -738,8 +739,8 @@ export default function CanvasStage({
                       type="button"
                       className="rotate-handle"
                       style={rotateBtnStyle}
-                      title="Geser kiri/kanan untuk memutar kartu"
-                      aria-label={`Putar ${card.title}`}
+                      title={t.rotateCardTitle}
+                      aria-label={t.rotateCardAria(card.title)}
                       onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => handleRotatePointerDown(e, card)}
                       onPointerMove={(e) => handleRotatePointerMove(e, card)}
@@ -761,8 +762,8 @@ export default function CanvasStage({
                         style={handlePositions[key]}
                         aria-label={
                           isPerspective
-                            ? `Tarik sudut perspektif ${key.toUpperCase()}`
-                            : `Ubah ukuran dari sudut ${key.toUpperCase()}`
+                            ? t.cornerPerspectiveAria(key)
+                            : t.cornerResizeAria(key)
                         }
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => handleCornerPointerDown(e, card, key)}
@@ -778,13 +779,13 @@ export default function CanvasStage({
         </div>
       </div>
 
-      <div className="export-bar export-bar-bg" role="group" aria-label="Aksi foto, present, dan unduh">
+      <div className="export-bar export-bar-bg" role="group" aria-label={t.canvasActionsLabel}>
         <button type="button" className="btn btn-outline" onClick={openPhotoPicker}>
-          Unggah Foto
+          {t.uploadPhoto}
         </button>
         <select
           className="btn btn-outline"
-          aria-label="Pilih Present"
+          aria-label={t.present}
           value=""
           onChange={(e) => {
             if (e.target.value) {
@@ -793,13 +794,13 @@ export default function CanvasStage({
           }}
         >
           <option value="" disabled>
-            Present
+            {t.present}
           </option>
-          <option value="present1">Present 1 (9:16)</option>
-          <option value="present2">Present 2 (9:16)</option>
-          <option value="present3">Present 3 (1:1)</option>
-          <option value="present4">Present 4 (1:1)</option>
-          <option value="present5">Present 5 (9:16)</option>
+          <option value="present1">{t.presentOption(1, "9:16")}</option>
+          <option value="present2">{t.presentOption(2, "9:16")}</option>
+          <option value="present3">{t.presentOption(3, "1:1")}</option>
+          <option value="present4">{t.presentOption(4, "1:1")}</option>
+          <option value="present5">{t.presentOption(5, "9:16")}</option>
         </select>
         <button
           type="button"
@@ -807,22 +808,24 @@ export default function CanvasStage({
           aria-pressed={isBlankCards}
           onClick={onBlankCards}
         >
-          Blank
+          {t.blank}
         </button>
+        {/*
         <button
           type="button"
           className="btn btn-outline"
-          title="Unduh pengaturan peletakan JSON"
+          title={t.downloadLayoutTitle}
           onClick={onDownloadLayout}
         >
-          Unduh Layout
+          {t.downloadLayout}
         </button>
+        */}
         <button
           type="button"
           className="btn btn-dark btn-icon"
           disabled={Boolean(exportingAction)}
-          aria-label="Unduh PNG"
-          title="Unduh PNG"
+          aria-label={t.downloadPng}
+          title={t.downloadPng}
           onClick={onDownload}
         >
           <svg

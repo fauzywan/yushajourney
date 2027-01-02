@@ -15,8 +15,6 @@ import {
   PRESENT_2_PHOTO_URL,
   PRESENT_4_PHOTO_URL,
   PRESENT_5_PHOTO_URL,
-  V1_PRESET_LAYOUTS,
-  V2_PRESET_LAYOUTS,
   createPresent2Cards,
   createPresent4Cards,
   createPresent5Cards,
@@ -25,9 +23,11 @@ import {
   makeCoverFallback,
 } from "./utils/artwork.js";
 import { downloadBlob, renderExportPngBlob } from "./utils/exportPng.js";
+import { TRANSLATIONS } from "./utils/i18n.js";
 
 const DEFAULT_PHOTO_TRANSFORM = { x: 0, y: 0, scale: 1 };
 const STORAGE_ACTIVE_PAGE_KEY = "storymatcha:activePage";
+const STORAGE_LANG_KEY = "storymatcha:lang";
 const STORAGE_WORKSPACE_KEYS = {
   v1: "storymatcha:workspace:v1",
   v2: "storymatcha:workspace:v2",
@@ -46,6 +46,15 @@ function loadActivePage() {
     return "v1";
   } catch (_err) {
     return "v1";
+  }
+}
+
+function loadLang() {
+  try {
+    const saved = localStorage.getItem(STORAGE_LANG_KEY);
+    return saved === "id" ? "id" : "en";
+  } catch (_err) {
+    return "en";
   }
 }
 
@@ -139,7 +148,7 @@ function loadWorkspace(page) {
   }
 }
 
-function WorkspaceView({ page, showToast }) {
+function WorkspaceView({ page, showToast, t }) {
   const isV2 = page === "v2";
   const isV3 = page === "v3";
   const editorPage = isV2 ? "corner" : isV3 ? "p5" : "slider";
@@ -212,10 +221,10 @@ function WorkspaceView({ page, showToast }) {
   const handleTogglePhotoLock = useCallback(() => {
     setIsPhotoLocked((prev) => {
       const next = !prev;
-      showToast(next ? "Foto dikunci." : "Kunci foto dibuka.");
+      showToast(next ? t.toastPhotoLocked : t.toastPhotoUnlocked);
       return next;
     });
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleResetPhotoTransform = useCallback(() => {
     if (isPhotoLocked) return;
@@ -268,9 +277,9 @@ function WorkspaceView({ page, showToast }) {
             bl: { ...corners.bl },
           },
       });
-      showToast(`Format dari "${card.title}" disalin.`);
+      showToast(t.toastFormatCopied(card.title));
     },
-    [isV2, isV3, showToast]
+    [isV2, isV3, showToast, t]
   );
 
   const handlePasteFormat = useCallback(
@@ -312,9 +321,9 @@ function WorkspaceView({ page, showToast }) {
           );
         })
       );
-      showToast("Format diterapkan.");
+      showToast(t.toastFormatApplied);
     },
-    [copiedFormat, isV2, isV3, page, showToast]
+    [copiedFormat, isV2, isV3, page, showToast, t]
   );
 
   useEffect(() => {
@@ -377,7 +386,7 @@ function WorkspaceView({ page, showToast }) {
         };
       })
     );
-    showToast(`Rasio diubah ke ${nextRatio}.`);
+    showToast(t.toastRatioChanged(nextRatio));
   };
 
   const handleApplyPreset = (presetKey) => {
@@ -396,7 +405,7 @@ function WorkspaceView({ page, showToast }) {
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
-      showToast("Present 1 diterapkan.");
+      showToast(t.toastPresentApplied(1));
       return;
     }
 
@@ -413,7 +422,7 @@ function WorkspaceView({ page, showToast }) {
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
-      showToast("Present 2 diterapkan.");
+      showToast(t.toastPresentApplied(2));
       return;
     }
 
@@ -438,7 +447,7 @@ function WorkspaceView({ page, showToast }) {
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
-      showToast("Present 3 diterapkan.");
+      showToast(t.toastPresentApplied(3));
       return;
     }
 
@@ -455,7 +464,7 @@ function WorkspaceView({ page, showToast }) {
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
-      showToast("Present 4 diterapkan.");
+      showToast(t.toastPresentApplied(4));
       return;
     }
 
@@ -472,7 +481,7 @@ function WorkspaceView({ page, showToast }) {
       setSelectedCardId(null);
       setPerspectiveCardId(null);
       setNewCardIds([]);
-      showToast("Present 5 diterapkan.");
+      showToast(t.toastPresentApplied(5));
     }
   };
 
@@ -482,12 +491,12 @@ function WorkspaceView({ page, showToast }) {
     setSelectedCardId(null);
     setPerspectiveCardId(null);
     setNewCardIds([]);
-    showToast("Semua kartu lagu dikosongkan.");
+    showToast(t.toastCardsCleared);
   };
 
   const handleUploadPhoto = (file) => {
     if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
-      showToast("Gunakan file foto berformat JPG, PNG, atau WEBP.");
+      showToast(t.toastInvalidImage);
       return;
     }
     const reader = new FileReader();
@@ -495,49 +504,50 @@ function WorkspaceView({ page, showToast }) {
       needsAutoFitRef.current = true;
       setPhotoUrl(String(reader.result));
       setPhotoTransform(DEFAULT_PHOTO_TRANSFORM);
-      showToast("Foto latar berhasil dipasang.");
+      showToast(t.toastPhotoUploaded);
     };
     reader.readAsDataURL(file);
   };
 
-  const performSearch = useCallback(async (rawQuery) => {
-    const query = rawQuery.trim();
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-    }
-    if (!query) {
-      setSearchResults([]);
-      setSearchStatus("");
-      return;
-    }
-
-    setSearchStatus(`Mencari "${query}"...`);
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const url = `${ITUNES_ENDPOINT}?term=${encodeURIComponent(
-        query
-      )}&media=music&entity=song&country=ID&limit=10`;
-      const res = await fetch(url, { signal: controller.signal });
-      if (!res.ok) throw new Error("Gagal mengambil data lagu");
-      const data = await res.json();
-      const results = Array.isArray(data.results) ? data.results : [];
-      setSearchResults(results);
-      if (results.length === 0) {
-        setSearchStatus(
-          `Tidak ada hasil untuk "${query}". Cek ejaan atau coba versi romaji jika mencari lagu Jepang.`
-        );
-      } else {
-        setSearchStatus("");
+  const performSearch = useCallback(
+    async (rawQuery) => {
+      const query = rawQuery.trim();
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
       }
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      setSearchResults([]);
-      setSearchStatus("Pencarian gagal. Periksa koneksi internet lalu coba lagi.");
-    }
-  }, []);
+      if (!query) {
+        setSearchResults([]);
+        setSearchStatus("");
+        return;
+      }
+
+      setSearchStatus(t.searchingStatus(query));
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const url = `${ITUNES_ENDPOINT}?term=${encodeURIComponent(
+          query
+        )}&media=music&entity=song&country=ID&limit=10`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error("Failed to fetch songs");
+        const data = await res.json();
+        const results = Array.isArray(data.results) ? data.results : [];
+        setSearchResults(results);
+        if (results.length === 0) {
+          setSearchStatus(t.noResultsStatus(query));
+        } else {
+          setSearchStatus("");
+        }
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setSearchResults([]);
+        setSearchStatus(t.searchFailedStatus);
+      }
+    },
+    [t]
+  );
 
   const handleSearchQueryChange = (value) => {
     setSearchQuery(value);
@@ -571,20 +581,20 @@ function WorkspaceView({ page, showToast }) {
           c.id === selectedCardId
             ? {
               ...c,
-              title: track.trackName || "Tanpa judul",
-              artist: track.artistName || "Artis tidak diketahui",
+              title: track.trackName || t.untitled,
+              artist: track.artistName || t.unknownArtist,
               coverUrl: coverHiRes,
             }
             : c
         )
       );
       handleClearSearch();
-      showToast(`Diganti ke: ${track.trackName || "Tanpa judul"}`);
+      showToast(t.toastReplacedTrack(track.trackName || t.untitled));
       return;
     }
 
     if (cards.length >= MAX_CARDS) {
-      showToast(`Maksimal ${MAX_CARDS} kartu per gambar.`);
+      showToast(t.toastMaxCards(MAX_CARDS));
       return;
     }
 
@@ -592,8 +602,8 @@ function WorkspaceView({ page, showToast }) {
     const newCard = normalizeCardForFormat(
       {
         id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        title: track.trackName || "Tanpa judul",
-        artist: track.artistName || "Artis tidak diketahui",
+        title: track.trackName || t.untitled,
+        artist: track.artistName || t.unknownArtist,
         coverUrl: coverHiRes,
         story: "",
         x: pos.x,
@@ -613,7 +623,7 @@ function WorkspaceView({ page, showToast }) {
 
     setCards((prev) => [...prev, newCard]);
     setNewCardIds((prev) => [...prev, newCard.id]);
-    showToast(`Ditambahkan: ${newCard.title}`);
+    showToast(t.toastAddedTrack(newCard.title));
   };
 
   const handleMoveCard = useCallback((cardId, x, y) => {
@@ -717,7 +727,7 @@ function WorkspaceView({ page, showToast }) {
           : c
       )
     );
-    showToast("Format perspektif mirror diterapkan.");
+    showToast(t.toastMirrorApplied);
   };
 
   const handleResetCardTransform = (cardId) => {
@@ -747,9 +757,10 @@ function WorkspaceView({ page, showToast }) {
     setNewCardIds((prev) => prev.filter((id) => id !== cardId));
     if (selectedCardId === cardId) setSelectedCardId(null);
     if (perspectiveCardId === cardId) setPerspectiveCardId(null);
-    if (target) showToast(`Kartu "${target.title}" dihapus.`);
+    if (target) showToast(t.toastCardDeleted(target.title));
   };
 
+  /*
   const handleDownloadLayout = () => {
     const payload = {
       version: page,
@@ -775,8 +786,9 @@ function WorkspaceView({ page, showToast }) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const suffix = ratio === "9:16" ? "9x16" : "1x1";
     downloadBlob(blob, `storymatcha-present-${page}-${suffix}.json`);
-    showToast("Pengaturan peletakan berhasil diunduh.");
+    showToast(t.toastLayoutDownloaded);
   };
+  */
 
   const handleDownload = async () => {
     setExportingAction("download");
@@ -790,9 +802,9 @@ function WorkspaceView({ page, showToast }) {
       });
       const suffix = ratio === "9:16" ? "9x16" : "1x1";
       downloadBlob(blob, `storymatcha-${page}-${suffix}.png`);
-      showToast("PNG berhasil diunduh.");
+      showToast(t.toastPngDownloaded);
     } catch (_err) {
-      showToast("Gagal mengekspor PNG. Coba hapus atau ganti sampul yang bermasalah.");
+      showToast(t.toastPngFailed);
     } finally {
       setExportingAction("");
     }
@@ -802,6 +814,7 @@ function WorkspaceView({ page, showToast }) {
     <main className="workspace">
       <CanvasStage
         activePage={page}
+        t={t}
         ratio={ratio}
         photoUrl={photoUrl}
         photoTransform={photoTransform}
@@ -816,7 +829,7 @@ function WorkspaceView({ page, showToast }) {
         onPhotoLoad={handlePhotoLoad}
         onApplyPreset={handleApplyPreset}
         onBlankCards={handleBlankCards}
-        onDownloadLayout={handleDownloadLayout}
+        /* onDownloadLayout={handleDownloadLayout} */
         onChangePhotoTransform={setPhotoTransform}
         onSelectCard={handleSelectCard}
         onTogglePerspective={handleTogglePerspective}
@@ -831,6 +844,7 @@ function WorkspaceView({ page, showToast }) {
 
       <EditorPanel
         activePage={page}
+        t={t}
         cards={cards}
         selectedCardId={selectedCardId}
         isPerspectiveActive={Boolean(selectedCardId && perspectiveCardId === selectedCardId)}
@@ -866,8 +880,10 @@ function WorkspaceView({ page, showToast }) {
 
 export default function App() {
   const [activePage, setActivePage] = useState(() => loadActivePage());
+  const [lang, setLang] = useState(() => loadLang());
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
+  const t = TRANSLATIONS[lang] || TRANSLATIONS.en;
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -884,21 +900,36 @@ export default function App() {
   }, [activePage]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_LANG_KEY, lang);
+      document.documentElement.lang = lang;
+    } catch (_err) {
+      // ignore
+    }
+  }, [lang]);
+
+  useEffect(() => {
     return () => clearTimeout(toastTimerRef.current);
   }, []);
 
   return (
     <div className="app-shell">
-      <Header activePage={activePage} onSwitchPage={setActivePage} />
+      <Header
+        activePage={activePage}
+        onSwitchPage={setActivePage}
+        lang={lang}
+        onSwitchLang={setLang}
+        t={t}
+      />
 
       <div hidden={activePage !== "v1"}>
-        <WorkspaceView page="v1" showToast={showToast} />
+        <WorkspaceView page="v1" showToast={showToast} t={t} />
       </div>
       <div hidden={activePage !== "v2"}>
-        <WorkspaceView page="v2" showToast={showToast} />
+        <WorkspaceView page="v2" showToast={showToast} t={t} />
       </div>
       <div hidden={activePage !== "v3"}>
-        <WorkspaceView page="v3" showToast={showToast} />
+        <WorkspaceView page="v3" showToast={showToast} t={t} />
       </div>
 
       <footer className="app-footer">
